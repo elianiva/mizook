@@ -12,7 +12,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
-import type { Message } from "@earendil-works/pi-ai";
+import type { ImageContent, Message } from "@earendil-works/pi-ai";
 import type { Models as PiModels } from "@earendil-works/pi-ai/models";
 import { Memory } from "@mizook/memory";
 import { Context, Effect, Layer } from "effect";
@@ -23,6 +23,8 @@ import { Self } from "./host.ts";
 import { State } from "./state.ts";
 import { runProgram } from "./codemode.ts";
 import { agentTools } from "./tools.ts";
+import { Blobs } from "./blobs.ts";
+import { imageForModel, notedImageKeys } from "./vision.ts";
 
 const STREAM_TIMEOUT_MS = 180_000;
 const MAX_MODEL_RETRIES = 3;
@@ -31,6 +33,8 @@ const ANSWER_COMMIT_INTERVAL_MS = 0;
 const TOOL_OUTPUT_COMMIT_INTERVAL_MS = 500;
 const COMPACT_FRESH_CONVERSATIONS = false;
 const NEVER_REPLAY = "unsafe";
+// A Telegram album folded into one message can name more images than any model needs.
+const MAX_IMAGES_PER_MESSAGE = 10;
 
 export class Durable extends Context.Service<
   Durable,
@@ -39,6 +43,8 @@ export class Durable extends Context.Service<
     readonly models: PiModels;
     readonly context: ChordContext;
     readonly turnInputs: Map<ConversationId, string>;
+    /** The images a turn's messages name, read once per turn; dropped with its input. */
+    readonly turnImages: Map<ConversationId, ReadonlyMap<string, ImageContent | undefined>>;
     /** What a web conversation offers the model: it answers in text, so it has no `send_to_user`. */
     readonly webModelTools: NonNullable<AgentChange["modelTools"]>;
   }
@@ -51,6 +57,7 @@ export class Durable extends Context.Service<
         const memory = yield* Memory;
         const handlers = yield* Handlers;
         const state = yield* State;
+        const blobs = yield* Blobs;
         const self = yield* Self;
         const services = yield* Effect.context<never>();
         const run = Effect.runPromiseWith(services);
@@ -115,6 +122,41 @@ export class Durable extends Context.Service<
 
         const systemPrompt = memory.systemPrompt;
 
+        // A model that takes images sees each one a message's notes name, next to
+        // its note. A turn reads each image from R2 once, however many requests it makes.
+        const sees = main.input.includes("image");
+        const turnImages = new Map<ConversationId, Map<string, ImageContent | undefined>>();
+        const imagesOf = (conversationId: ConversationId) => {
+          let images = turnImages.get(conversationId);
+          if (images === undefined) turnImages.set(conversationId, (images = new Map()));
+          return images;
+        };
+        const imagesNoted = async (
+          images: Map<string, ImageContent | undefined>,
+          text: string,
+        ): Promise<ImageContent[]> => {
+          const keys = notedImageKeys(text).slice(-MAX_IMAGES_PER_MESSAGE);
+          for (const key of keys) {
+            if (images.has(key)) continue;
+            const blob = await run(
+              blobs
+                .get(key)
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning(`reading ${key} failed: ${error.message}`).pipe(
+                      Effect.as(undefined),
+                    ),
+                  ),
+                ),
+            );
+            images.set(key, blob === undefined ? undefined : imageForModel(blob.body));
+          }
+          return keys.flatMap((key) => {
+            const image = images.get(key);
+            return image === undefined ? [] : [image];
+          });
+        };
+
         const extension = defineExtension({
           name: "memory",
           sections: [section("prompt", () => systemPrompt, { tag: false })],
@@ -133,10 +175,16 @@ export class Durable extends Context.Service<
                       (view) => `${view.text}\n\n${contentText(message.content)}`,
                     ),
                   ));
-                const messages = request.messages.map((m, i) =>
-                  i === first
-                    ? { ...message, content: [{ type: "text" as const, text: viewAndUserMessage }] }
-                    : m,
+                const images = imagesOf(api.conversationId);
+                const messages = await Promise.all(
+                  request.messages.map(async (m, i) => {
+                    if (m.role !== "user") return m;
+                    const said = contentText(m.content);
+                    const seen = sees ? await imagesNoted(images, said) : [];
+                    if (i !== first && seen.length === 0) return m;
+                    const text = i === first ? viewAndUserMessage : said;
+                    return { ...m, content: [{ type: "text" as const, text }, ...seen] };
+                  }),
                 );
                 return { messages };
               },
@@ -179,12 +227,12 @@ export class Durable extends Context.Service<
           (harness) => Effect.promise(() => harness.close(BACKGROUND_CONTEXT)).pipe(Effect.ignore),
         );
         harness.resume();
-        void main;
         return Durable.of({
           harness,
           models,
           context: BACKGROUND_CONTEXT,
           turnInputs,
+          turnImages,
           webModelTools: { remove: [sendToUser] },
         });
       }),

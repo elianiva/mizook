@@ -418,6 +418,7 @@ export class Agent extends Context.Service<
           yield* state.putTurn({ ...turn, logged: true });
         }
         turnInputs.delete(conversation.id);
+        durable.turnImages.delete(conversation.id);
         yield* state.deleteTurn(chatId);
         const sentToUser = (yield* outbox.take(chatId)) > 0;
         return sentToUser || live !== undefined ? "" : fallbackReply;

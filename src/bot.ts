@@ -376,8 +376,9 @@ export class Bot extends Context.Service<
               Effect.orElseSucceed(() => false),
             );
           if (stored) {
-            const fileKind = file.type || "file";
             const contentType = file.mimeType ?? "application/octet-stream";
+            // A photo sent as a file, uncompressed, is still an image the model can see.
+            const fileKind = contentType.startsWith("image/") ? "image" : file.type || "file";
             notesOfFilesKeptInBlobStore.push(
               yield* attachmentNote({
                 key,
