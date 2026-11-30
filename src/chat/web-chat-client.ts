@@ -1,11 +1,17 @@
 import { WebChat, type Approval } from "@mizook/chat-sync";
 import { Cloudflare } from "@yielded/sync-platform-cloudflare";
 import { Context, Effect, Layer, Predicate, Schedule } from "effect";
+import { chunk } from "../chunk.ts";
 import { StateError } from "../errors.ts";
 import type { Env } from "../env.ts";
 import { INTERNAL_PRINCIPAL } from "./web-chat-source.ts";
 
 const threadIdOf = (place: string): string => place.replace(/^web:/, "");
+
+// One append commits its text three times (command, event, result), and the
+// source refuses a commit over 600 KB, counted as 3 bytes per JSON character.
+// Escaping can double a code-heavy text, so a longer reply goes in several messages.
+const WEB_MESSAGE_MAX_CHARS = 20_000;
 
 // A getter, because the client spreads the identity on every request. A fixed
 // `Date.now() + …` would expire an hour after the isolate loaded this module.
@@ -59,10 +65,15 @@ export class WebChatClient extends Context.Service<
             );
         return WebChatClient.of({
           appendAgent: (place, text) =>
-            execute("append a web message", WebChat.actions.appendAgent, {
-              threadId: threadIdOf(place),
-              text,
-            }),
+            Effect.forEach(
+              chunk(text, WEB_MESSAGE_MAX_CHARS),
+              (part) =>
+                execute("append a web message", WebChat.actions.appendAgent, {
+                  threadId: threadIdOf(place),
+                  text: part,
+                }),
+              { discard: true },
+            ),
           setLive: (place, text) =>
             execute("publish the live web reply", WebChat.actions.setLive, {
               threadId: threadIdOf(place),
