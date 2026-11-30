@@ -59,13 +59,13 @@ cp .env.example .env     # then fill it in
 | --------------------------------- | -------- | --------------------------------------------------------------------------------- |
 | `BOT_TOKEN`                       | yes      | Telegram bot token from @BotFather                                                |
 | `MIZOOK_WEBHOOK_SECRET`           | yes      | Any random string; Telegram sends it back with every update                       |
-| `DEEPSEEK_API_KEY`                | yes      | [DeepSeek](https://platform.deepseek.com) API key                                 |
+| `OPENCODE_API_KEY`                | yes      | [OpenCode Go](https://opencode.ai/go) API key                                     |
 | `PARALLEL_API_KEY`, `EXA_API_KEY` | no       | Web search keys, tried in `SEARCH_PROVIDERS` order (default `parallel,exa`)       |
 | `EXECUTOR_URL`, `EXECUTOR_TOKEN`  | no       | Executor MCP endpoint (`https://mcp.executor.sh/mcp`) and a personal access token |
 | `BUDGET_DAILY`                    | no       | Dollars an agent may spend in 24 hours; 0 or unset is no limit                    |
 | `TELEGRAM_ALLOWED_USER_IDS`       | yes      | Comma-separated Telegram user ids. Nobody else gets an answer                     |
-| `MODEL`                           | no       | The agent's model (default `deepseek-flash`)                                      |
-| `SUMMARY_MODEL`                   | no       | The cheap model that writes the memory (default `deepseek-flash`)                 |
+| `MODEL`                           | no       | The agent's OpenCode Go model (default `deepseek-v4.1-flash`)                     |
+| `SUMMARY_MODEL`                   | no       | The cheap model that writes the memory (default `deepseek-v4.1-flash`)            |
 | `AGENT_NAME`                      | no       | The default agent's name, set when the Hub creates it (default `Mizook`)          |
 | `INSTRUCTIONS`                    | no       | Who you are and how you want work done: goes last in the system prompt            |
 | `TIMEZONE`                        | no       | IANA zone for the dates the agent sees (default `Asia/Jakarta`)                   |
@@ -99,7 +99,7 @@ pnpm run build    # build the chat and dashboard into dist/
 
 | Kind      | Names                                                                                                                                 |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Secrets   | `CLOUDFLARE_API_TOKEN`, `BOT_TOKEN`, `MIZOOK_WEBHOOK_SECRET`, `DEEPSEEK_API_KEY`, `PARALLEL_API_KEY`, `EXA_API_KEY`, `EXECUTOR_TOKEN` |
+| Secrets   | `CLOUDFLARE_API_TOKEN`, `BOT_TOKEN`, `MIZOOK_WEBHOOK_SECRET`, `OPENCODE_API_KEY`, `PARALLEL_API_KEY`, `EXA_API_KEY`, `EXECUTOR_TOKEN` |
 | Variables | `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_ALLOWED_USER_IDS`, `EXECUTOR_URL`, `INSTRUCTIONS`, `BUDGET_DAILY`                                  |
 
 Each name may be a secret or a variable; the workflow reads both.

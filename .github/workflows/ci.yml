@@ -76,7 +76,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
       MIZOOK_WEBHOOK_SECRET: ${{ secrets.MIZOOK_WEBHOOK_SECRET }}
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
       PARALLEL_API_KEY: ${{ secrets.PARALLEL_API_KEY }}
       EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
       EXECUTOR_URL: ${{ secrets.EXECUTOR_URL || vars.EXECUTOR_URL }}

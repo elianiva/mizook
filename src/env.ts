@@ -12,7 +12,7 @@ export interface Env {
   EXECUTOR_TOKEN?: string;
   BOT_TOKEN: string;
   MIZOOK_WEBHOOK_SECRET: string;
-  DEEPSEEK_API_KEY: string;
+  OPENCODE_API_KEY: string;
   TELEGRAM_ALLOWED_USER_IDS?: string;
   BOT_USERNAME?: string;
   AGENT_NAME?: string;

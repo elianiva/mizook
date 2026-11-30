@@ -79,7 +79,7 @@ export default Alchemy.Stack(
 
         BOT_TOKEN: Config.Redacted("BOT_TOKEN"),
         MIZOOK_WEBHOOK_SECRET: Config.Redacted("MIZOOK_WEBHOOK_SECRET"),
-        DEEPSEEK_API_KEY: Config.Redacted("DEEPSEEK_API_KEY"),
+        OPENCODE_API_KEY: Config.Redacted("OPENCODE_API_KEY"),
 
         TELEGRAM_ALLOWED_USER_IDS: Config.String("TELEGRAM_ALLOWED_USER_IDS"),
         BOT_USERNAME: emptyMeansDefault("BOT_USERNAME"),

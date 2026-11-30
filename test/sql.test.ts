@@ -54,7 +54,7 @@ const settings = Settings.layer.pipe(
       ConfigProvider.fromUnknown({
         BOT_TOKEN: "x",
         MIZOOK_WEBHOOK_SECRET: "x",
-        DEEPSEEK_API_KEY: "x",
+        OPENCODE_API_KEY: "x",
         PUBLIC_URL: "https://t.test",
       }),
     ),
