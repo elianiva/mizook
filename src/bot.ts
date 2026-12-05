@@ -531,6 +531,16 @@ export class Bot extends Context.Service<
           );
           const said = [...attachmentNotes, text.trim()].filter((part) => part !== "").join("\n");
           if (said === "") return { ok: false as const, reason: "Say something first." };
+          // The source rolls back a send that outlasts its turn, but not this call, and the
+          // browser then sends the same request again. The first copy already reached the agent.
+          if (!(yield* state.firstSeen(`${place}:${requestId}`))) {
+            const pending = yield* agent.pending;
+            return {
+              ok: true as const,
+              folded: true,
+              running: pending.some((turn) => turn.chatId === place),
+            };
+          }
           const started = yield* agent.begin({
             chatId: place,
             threadId: place,
@@ -539,7 +549,7 @@ export class Bot extends Context.Service<
             requestId: `${place}:${requestId}`,
             source: "user",
           });
-          if (started === "folded") return { ok: true as const, folded: true };
+          if (started === "folded") return { ok: true as const, folded: true, running: true };
           yield* Effect.forkDetach(
             Effect.scoped(
               Effect.andThen(
@@ -560,7 +570,7 @@ export class Bot extends Context.Service<
               ),
             ),
           );
-          return { ok: true as const, folded: false };
+          return { ok: true as const, folded: false, running: true };
         });
 
       const nextWake = Effect.map(agent.pending, (pending) =>

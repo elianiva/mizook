@@ -12,6 +12,7 @@ import {
   titleOf,
   withThread,
   withLive,
+  withStatus,
   withTranscript,
   type Agent,
   type Approval,
@@ -204,15 +205,20 @@ const send = (
     const title = titleOf(thread, text, attachments);
     const preview = previewOf(text, attachments);
     const updated: ThreadSummary = { ...thread, title, preview, updated: at };
-    const chat = withTranscript(withThread(state.chat, updated), thread.id, {
-      ...transcript,
-      messages: [...transcript.messages, message],
-      running: true,
-    });
     const result = yield* promise("start a web turn", () =>
       agentOf(env, thread).webTurn(`web:${thread.id}`, text, requestId, title, first, attachments),
     );
     if (!result.ok) return yield* Effect.fail({ reason: result.reason });
+    // A send this source rolled back may reach the agent again after its turn ended.
+    const chat = withTranscript(
+      withThread(state.chat, updated),
+      thread.id,
+      withStatus(
+        { ...transcript, messages: [...transcript.messages, message] },
+        result.running,
+        transcript.approvals,
+      ),
+    );
     return Server.commit({
       state: { chat, nextMessageId: state.nextMessageId + 1 },
       events: [
@@ -220,7 +226,7 @@ const send = (
         ChatEvent.cases.Message.make({ threadId: thread.id, message }),
         ChatEvent.cases.Status.make({
           threadId: thread.id,
-          running: true,
+          running: result.running,
           approvals: transcript.approvals,
         }),
       ],
@@ -240,7 +246,11 @@ const stop = (env: Env, state: ServerState, payload: { readonly threadId: string
     return Server.commit({
       state: {
         ...state,
-        chat: withTranscript(state.chat, thread.id, { ...transcript, running: false }),
+        chat: withTranscript(
+          state.chat,
+          thread.id,
+          withStatus(transcript, false, transcript.approvals),
+        ),
       },
       events: [
         ChatEvent.cases.Status.make({
@@ -275,11 +285,7 @@ const approve = (
     return Server.commit({
       state: {
         ...state,
-        chat: withTranscript(state.chat, thread.id, {
-          ...transcript,
-          running: true,
-          approvals,
-        }),
+        chat: withTranscript(state.chat, thread.id, withStatus(transcript, true, approvals)),
       },
       events: [ChatEvent.cases.Status.make({ threadId: thread.id, running: true, approvals })],
       result: { ok: true },
@@ -353,11 +359,11 @@ const refresh = (env: Env, state: ServerState, payload: { readonly threadId?: st
       return Server.commit({
         state: {
           ...state,
-          chat: withTranscript(state.chat, thread.id, {
-            ...transcript,
-            running: status.running,
-            approvals,
-          }),
+          chat: withTranscript(
+            state.chat,
+            thread.id,
+            withStatus(transcript, status.running, approvals),
+          ),
         },
         events: [
           ChatEvent.cases.Status.make({ threadId: thread.id, running: status.running, approvals }),
@@ -464,11 +470,11 @@ const setStatus = (
     return Server.commit({
       state: {
         ...state,
-        chat: withTranscript(state.chat, thread.id, {
-          ...transcript,
-          running: payload.running,
-          approvals: payload.approvals,
-        }),
+        chat: withTranscript(
+          state.chat,
+          thread.id,
+          withStatus(transcript, payload.running, payload.approvals),
+        ),
       },
       events: [
         ChatEvent.cases.Status.make({

@@ -285,6 +285,19 @@ export const withLive = (transcript: ThreadTranscript, text: string): ThreadTran
   return text === "" ? rest : { ...rest, streaming: text };
 };
 
+/**
+ * A turn's status. A turn that is not running cannot still be writing a reply,
+ * so the source and every replica drop the reply in progress together.
+ */
+export const withStatus = (
+  transcript: ThreadTranscript,
+  running: boolean,
+  approvals: ReadonlyArray<Approval>,
+): ThreadTranscript => {
+  const next = { ...transcript, running, approvals };
+  return running ? next : withLive(next, "");
+};
+
 export const applyEvent = (state: ChatState, event: ChatEvent): ChatState =>
   ChatEvent.match(event, {
     Thread: ({ thread }) => withThread(state, thread),
@@ -312,12 +325,12 @@ export const applyEvent = (state: ChatState, event: ChatEvent): ChatState =>
       const next = append === undefined ? (text ?? "") : (transcript.streaming ?? "") + append;
       return withTranscript(state, threadId, withLive(transcript, next));
     },
-    Status: ({ threadId, running, approvals }) => {
-      const transcript = state.transcripts[threadId] ?? emptyTranscript;
-      const next = { ...transcript, running, approvals };
-      // A turn that is not running cannot still be writing a reply.
-      return withTranscript(state, threadId, running ? next : withLive(next, ""));
-    },
+    Status: ({ threadId, running, approvals }) =>
+      withTranscript(
+        state,
+        threadId,
+        withStatus(state.transcripts[threadId] ?? emptyTranscript, running, approvals),
+      ),
     Agents: ({ agents, defaultAgent }) => ({ ...state, agents, defaultAgent }),
   });
 
@@ -376,7 +389,11 @@ const optimistic = {
   stop: (state: ChatState, payload: { readonly threadId: string }) => {
     const transcript = state.transcripts[payload.threadId];
     if (transcript === undefined || !transcript.running) return state;
-    return withTranscript(state, payload.threadId, { ...transcript, running: false });
+    return withTranscript(
+      state,
+      payload.threadId,
+      withStatus(transcript, false, transcript.approvals),
+    );
   },
   approve: (
     state: ChatState,
