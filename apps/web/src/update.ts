@@ -42,7 +42,7 @@ import { kit } from "./kit.ts";
 import { Message } from "./message.ts";
 import { Model, PendingImage } from "./model.ts";
 import { imageUrl } from "./format.ts";
-import { TurnState, turnMachine } from "./turn-machine.ts";
+import { TurnEvent, acceptsTurn, stepTurn, turnOf } from "./turn-machine.ts";
 import { AppRoute, routeHref, routeThread, urlToAppRoute } from "./route.ts";
 
 export const Flags = Schema.Struct({ anchorId: Schema.String });
@@ -71,6 +71,28 @@ const describe = (error: unknown): string => {
   return "Something went wrong on my side.";
 };
 
+// Longer than the sync client's 20 s operation timeout (sync.ts), so a slow but
+// healthy send still answers in time. Past it the server is likely unreachable:
+// the composer stops waiting and the sync client keeps the send to deliver later.
+const SEND_WAIT = Duration.seconds(25);
+
+const sendFailed = (
+  error: unknown,
+  send: {
+    readonly threadId: string;
+    readonly requestId: string;
+    readonly text: string;
+    readonly attachments?: ReadonlyArray<Attachment> | undefined;
+  },
+) =>
+  Message.FailedSend({
+    reason: describe(error),
+    text: send.text,
+    threadId: send.threadId,
+    requestId: send.requestId,
+    ...(send.attachments !== undefined && { attachments: send.attachments }),
+  });
+
 const SendMessage = Command.define("SendMessage", {
   args: {
     threadId: Schema.String,
@@ -79,9 +101,10 @@ const SendMessage = Command.define("SendMessage", {
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
     agent: Schema.optionalKey(Schema.String),
   },
-  messages: [Message.SentMessage, Message.FailedSend],
-  execute: ({ threadId, text, requestId, attachments, agent }) =>
+  messages: [Message.SentMessage, Message.FailedSend, Message.SendQueued],
+  execute: (send) =>
     Effect.gen(function* () {
+      const { threadId, text, requestId, attachments, agent } = send;
       const sync = yield* ChatSync;
       if (agent !== undefined) yield* sync.submit(WebChat.actions.create, { id: threadId, agent });
       const command = yield* sync.submit(WebChat.actions.send, {
@@ -90,20 +113,41 @@ const SendMessage = Command.define("SendMessage", {
         requestId,
         ...(attachments !== undefined && { attachments }),
       });
-      yield* command.awaitResult;
-      return Message.SentMessage({ threadId, text });
-    }).pipe(
-      Effect.catch((error) => {
-        return Effect.succeed(
-          Message.FailedSend({
-            reason: describe(error),
-            text,
-            threadId,
-            ...(attachments !== undefined && { attachments }),
-          }),
-        );
-      }),
-    ),
+      return yield* command.awaitResult.pipe(
+        Effect.as(Message.SentMessage({ threadId, requestId })),
+        Effect.timeoutOrElse({
+          duration: SEND_WAIT,
+          orElse: () =>
+            Effect.succeed(
+              Message.SendQueued({
+                threadId,
+                requestId,
+                commandId: command.id,
+                text,
+                ...(attachments !== undefined && { attachments }),
+              }),
+            ),
+        }),
+      );
+    }).pipe(Effect.catch((error) => Effect.succeed(sendFailed(error, send)))),
+});
+
+/** The result of a send the composer stopped waiting on, whenever it comes. */
+const AwaitSend = Command.define("AwaitSend", {
+  args: {
+    commandId: Schema.String,
+    threadId: Schema.String,
+    requestId: Schema.String,
+    text: Schema.String,
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  },
+  messages: [Message.SentMessage, Message.FailedSend],
+  execute: (send) =>
+    Effect.gen(function* () {
+      const sync = yield* ChatSync;
+      yield* sync.awaitSend(send.commandId);
+      return Message.SentMessage({ threadId: send.threadId, requestId: send.requestId });
+    }).pipe(Effect.catch((error) => Effect.succeed(sendFailed(error, send)))),
 });
 
 const IMAGE_TYPE = /^image\/(?:png|jpe?g|webp|gif|avif)$/;
@@ -145,9 +189,11 @@ const StopThread = Command.define("StopThread", {
       const sync = yield* ChatSync;
       const command = yield* sync.submit(WebChat.actions.stop, { threadId });
       const result = yield* command.awaitResult;
-      return Message.Stopped({ ok: result.ok });
+      return Message.Stopped({ threadId, ok: result.ok });
     }).pipe(
-      Effect.catch((error) => Effect.succeed(Message.FailedStop({ reason: describe(error) }))),
+      Effect.catch((error) =>
+        Effect.succeed(Message.FailedStop({ threadId, reason: describe(error) })),
+      ),
     ),
 });
 
@@ -299,11 +345,11 @@ const ExpireToast = Command.define("ExpireToast", {
 
 const CopyText = Command.define("CopyText", {
   args: { id: Schema.Finite, text: Schema.String },
-  messages: [Message.Copied, Message.FailedSend],
+  messages: [Message.Copied, Message.FailedCopy],
   execute: ({ id, text }) =>
     Effect.tryPromise(() => navigator.clipboard.writeText(text)).pipe(
       Effect.as(Message.Copied({ id })),
-      Effect.orElseSucceed(() => Message.FailedSend({ reason: "Could not copy." })),
+      Effect.orElseSucceed(() => Message.FailedCopy()),
     ),
 });
 
@@ -526,10 +572,11 @@ export const init = (flags: Flags, url: Url) => {
       rename: Dialog.init({ key: "rename", described: false }),
       renameInput: Input.init({ key: "rename-input" }),
     },
-    turn: turnMachine.initial,
+    turns: {},
     attachments: [],
     dragging: false,
     notice: Option.none(),
+    syncError: Option.none(),
     offline: typeof navigator !== "undefined" && !navigator.onLine,
     atBottom: true,
     touch: typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches,
@@ -544,8 +591,10 @@ export const init = (flags: Flags, url: Url) => {
 
 type UpdateReturn = Update.Return<Model, Message, UiRegistry | ChatSync>;
 
-const stepTurn = (model: Model, message: Message): TurnState =>
-  turnMachine.transition(model.turn, message).model;
+const isSending = (model: Model, threadId: string, requestId: string): boolean => {
+  const turn = turnOf(model.turns, threadId);
+  return turn._tag === "Sending" && turn.requestId === requestId;
+};
 
 const withNotice = (model: Model, notice: string): Model => ({
   ...model,
@@ -622,9 +671,8 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         : { model },
 
     Synced: ({ view }) => {
-      const notice = Option.isSome(view.error) ? view.error : model.notice;
       if (Option.isNone(view.state)) {
-        return { model: { ...model, saved: false, notice } };
+        return { model: { ...model, saved: false, syncError: view.error } };
       }
       const chat = view.state.value;
       const bootstrap = bootstrapOf(chat);
@@ -636,7 +684,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
           thread,
           chat: view.state,
           saved: view.saved,
-          notice,
+          syncError: view.error,
         },
         commands: applied.commands ?? [],
       };
@@ -701,25 +749,41 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       commands: [Recover(), RefreshAll()],
     }),
 
-    SentMessage: ({ threadId }) => {
-      const current = AsyncData.getData(model.thread);
-      if (Option.isSome(current) && current.value.thread.id !== threadId) return { model };
-      const turn = stepTurn(model, message);
+    SentMessage: ({ threadId, requestId }) => {
+      const waited =
+        Option.contains(activeThread(model), threadId) && isSending(model, threadId, requestId);
+      const turns = stepTurn(model.turns, threadId, TurnEvent.Settled({ requestId }));
+      // A send that lands after the composer stopped waiting leaves the caret alone.
+      if (!waited) return { model: { ...model, turns } };
       // The composer was cleared on press; a draft typed since must survive.
       return {
-        model: { ...model, turn, notice: Option.none() },
+        model: { ...model, turns, notice: Option.none() },
         commands: [ScrollToBottom(), settleComposer(model)],
       };
     },
-    FailedSend: ({ reason, text, threadId, attachments }) => {
-      const turn = stepTurn(model, message);
-      const sameThread = threadId === undefined || Option.contains(activeThread(model), threadId);
-      const next: Model = { ...model, turn, notice: Option.some(reason) };
-      if (!sameThread) return { model: next };
+    SendQueued: ({ threadId, requestId, commandId, text, attachments }) => ({
+      model: withNotice(
+        { ...model, turns: stepTurn(model.turns, threadId, TurnEvent.Settled({ requestId })) },
+        "Still sending. It goes out when the connection is back.",
+      ),
+      commands: [
+        AwaitSend({
+          commandId,
+          threadId,
+          requestId,
+          text,
+          ...(attachments !== undefined && { attachments }),
+        }),
+      ],
+    }),
+    FailedSend: ({ reason, text, threadId, requestId, attachments }) => {
+      const turns = stepTurn(model.turns, threadId, TurnEvent.Settled({ requestId }));
+      const next: Model = { ...model, turns, notice: Option.some(reason) };
+      if (!Option.contains(activeThread(model), threadId)) return { model: next };
       // Put the unsent draft back, unless the user has moved on or started
       // something new.
       const draft =
-        text !== undefined && model.ui.composer.value.trim() === ""
+        model.ui.composer.value.trim() === ""
           ? uiChange(next, "textarea", "composer", { value: text })
           : { ui: next.ui, commands: [] };
       const restored: ReadonlyArray<PendingImage> =
@@ -742,9 +806,13 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       };
     },
 
-    Stopped: ({ ok }) => {
+    Stopped: ({ threadId, ok }) => {
       const toast = withToast(
-        { ...model, turn: stepTurn(model, message), notice: Option.none() },
+        {
+          ...model,
+          turns: stepTurn(model.turns, threadId, TurnEvent.Stopped()),
+          notice: Option.none(),
+        },
         ok ? "Stopped." : "Nothing was running.",
       );
       return {
@@ -752,8 +820,12 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         commands: [...toast.commands, FocusComposer({ always: false })],
       };
     },
-    FailedStop: ({ reason }) => ({
-      model: { ...model, turn: stepTurn(model, message), notice: Option.some(reason) },
+    FailedStop: ({ threadId, reason }) => ({
+      model: {
+        ...model,
+        turns: stepTurn(model.turns, threadId, TurnEvent.Stopped()),
+        notice: Option.some(reason),
+      },
     }),
 
     Approved: ({ ok }) => ({
@@ -804,7 +876,6 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         ...model,
         route,
         thread: AsyncData.Idle(),
-        turn: stepTurn(model, message),
         notice: Option.none(),
         atBottom: true,
         armedArchive: Confirmation.Resting(),
@@ -831,33 +902,32 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       );
       const uploading = model.attachments.some((image) => Option.isNone(image.uploaded));
       if (uploading) return { model: withNotice(model, "Wait for the image to finish uploading.") };
-      if ((text === "" && ready.length === 0) || !TurnState.guards.Idle(model.turn))
-        return { model };
-      const requestId = crypto.randomUUID();
-      const turn = stepTurn(model, message);
-      // Clear on press, not on the server's answer: the message is already on its way.
-      const cleared = clearComposer({ ...model, turn, notice: Option.none() });
-      const writing = clearAttachments({ ...model, ui: cleared.ui, turn, notice: Option.none() });
+      if (text === "" && ready.length === 0) return { model };
       const active = activeThread(model);
-      if (Option.isSome(active))
+      if (Option.isNone(active) && !Predicate.isTagged(model.route, "Home"))
+        return { model: withNotice(model, "That page is not a chat.") };
+      const agent = Option.isNone(active) ? defaultAgent(model) : undefined;
+      if (agent === "") return { model: withNotice(model, "Choose an agent first.") };
+      const threadId = Option.getOrElse(active, () => crypto.randomUUID());
+      const requestId = crypto.randomUUID();
+      const send = TurnEvent.Send({ requestId });
+      if (!acceptsTurn(model.turns, threadId, send)) return { model };
+      const turns = stepTurn(model.turns, threadId, send);
+      // Clear on press, not on the server's answer: the message is already on its way.
+      const cleared = clearComposer({ ...model, turns, notice: Option.none() });
+      const writing = clearAttachments({ ...model, ui: cleared.ui, turns, notice: Option.none() });
+      const sendMessage = SendMessage({
+        threadId,
+        text,
+        requestId,
+        ...(agent !== undefined && { agent }),
+        ...(ready.length > 0 && { attachments: ready }),
+      });
+      if (agent === undefined)
         return {
           model: writing,
-          commands: [
-            ...cleared.commands,
-            SendMessage({
-              threadId: active.value,
-              text,
-              requestId,
-              ...(ready.length > 0 && { attachments: ready }),
-            }),
-            settleComposer(model),
-          ],
+          commands: [...cleared.commands, sendMessage, settleComposer(model)],
         };
-      if (!Predicate.isTagged(model.route, "Home"))
-        return { model: withNotice(model, "That page is not a chat.") };
-      const agent = defaultAgent(model);
-      if (agent === "") return { model: withNotice(model, "Choose an agent first.") };
-      const threadId = crypto.randomUUID();
       const route = AppRoute.Thread({ threadId });
       return {
         model: {
@@ -870,13 +940,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         commands: [
           ...cleared.commands,
           NavigateInternal({ url: routeHref(route) }),
-          SendMessage({
-            threadId,
-            text,
-            requestId,
-            agent,
-            ...(ready.length > 0 && { attachments: ready }),
-          }),
+          sendMessage,
           settleComposer(model),
         ],
       };
@@ -888,9 +952,15 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         onNone: () => false,
         onSome: (state) => state.running,
       });
-      if (Option.isNone(active) || !running || !TurnState.guards.Idle(model.turn)) return { model };
+      if (Option.isNone(active) || !running) return { model };
+      const stop = TurnEvent.Stop();
+      if (!acceptsTurn(model.turns, active.value, stop)) return { model };
       return {
-        model: { ...model, turn: stepTurn(model, message), notice: Option.none() },
+        model: {
+          ...model,
+          turns: stepTurn(model.turns, active.value, stop),
+          notice: Option.none(),
+        },
         commands: [StopThread({ threadId: active.value })],
       };
     },
@@ -983,6 +1053,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         commands: [ExpireCopied({ id, count })],
       };
     },
+    FailedCopy: () => ({ model: withNotice(model, "Could not copy.") }),
     ExpiredCopied: ({ id, count }) => ({
       model: Option.exists(model.copied, (copied) => copied.id === id && copied.count === count)
         ? { ...model, copied: Option.none() }
@@ -1000,7 +1071,12 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     CompletedFocus: () => ({ model }),
 
     ClickedDismissNotice: () => ({
-      model: { ...model, notice: Option.none(), armedArchive: Confirmation.Resting() },
+      model: {
+        ...model,
+        notice: Option.none(),
+        syncError: Option.none(),
+        armedArchive: Confirmation.Resting(),
+      },
     }),
 
     GotUiMessage: ({ message: child }) => {

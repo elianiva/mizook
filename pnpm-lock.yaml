@@ -148,6 +148,9 @@ importers:
       '@pierre/words':
         specifier: ^0.3.0
         version: 0.3.0(@pierre/highlights@0.5.2)
+      '@typeonce/effect-machine':
+        specifier: 0.48.0
+        version: 0.48.0(effect@4.1.4)
       '@yielded/sync':
         specifier: 0.1.0-beta.5
         version: 0.1.0-beta.5(effect@4.1.4)
@@ -185,6 +188,9 @@ importers:
       '@pandacss/vite':
         specifier: 2.5.0
         version: 2.5.0(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)(rollup@4.68.8)(vite@8.3.8(@types/node@26.6.6)(terser@5.51.4)(yaml@2.9.1))
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@26.6.6)(terser@5.51.4)(yaml@2.9.1)
@@ -2560,6 +2566,12 @@ packages:
 
   '@typeonce/effect-machine@0.47.1':
     resolution: {integrity: sha512-j9SiaXGsUU2YSNXxnwRQHFzLAJa8sb3mm2HQwmRWxco4AtbJj6RG/z/nmTK3vCMdTlKuZltnNfxQjW20K+Fpog==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      effect: 4.1.4
+
+  '@typeonce/effect-machine@0.48.0':
+    resolution: {integrity: sha512-5rHA4ORqwQtfmuwcpz2PVlpbCJcw3AXlOTRN+ZO3XEEN3tlj0WRO5RhTHkIGhZl3318twlAWrkKR9Yja6XEjzQ==}
     engines: {node: '>=20'}
     peerDependencies:
       effect: 4.1.4
@@ -7192,6 +7204,10 @@ snapshots:
       tslib: 2.9.1
 
   '@typeonce/effect-machine@0.47.1(effect@4.1.4)':
+    dependencies:
+      effect: 4.1.4
+
+  '@typeonce/effect-machine@0.48.0(effect@4.1.4)':
     dependencies:
       effect: 4.1.4
 

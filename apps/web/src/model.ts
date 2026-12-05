@@ -5,7 +5,7 @@ import { Attachment, Bootstrap, ChatState, ThreadState } from "@mizook/chat-sync
 import { Confirmation } from "@mizook/ui/confirmation";
 
 import { kit } from "./kit.ts";
-import { TurnState } from "./turn-machine.ts";
+import { Turns } from "./turn-machine.ts";
 import { AppRoute } from "./route.ts";
 
 const BootstrapData = AsyncData.Schema(Bootstrap, Schema.String);
@@ -31,10 +31,12 @@ export const Model = Schema.Struct({
   thread: ThreadData.schema,
   chat: Schema.Option(ChatState),
   ui: kit.Model,
-  turn: TurnState,
+  turns: Turns,
   attachments: Schema.Array(PendingImage),
   dragging: Schema.Boolean,
   notice: Schema.Option(Schema.String),
+  /** The sync client's error, while it lasts. Unlike `notice`, it leaves when the sync recovers. */
+  syncError: Schema.Option(Schema.String),
   offline: Schema.Boolean,
   /** The reader is at the bottom of the open thread, following its newest message. */
   atBottom: Schema.Boolean,

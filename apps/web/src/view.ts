@@ -21,7 +21,7 @@ import { isArmed } from "@mizook/ui/confirmation";
 import { clock, dayGroup, imageUrl, previewText, timeAgo } from "./format.ts";
 import { Message } from "./message.ts";
 import type { Model } from "./model.ts";
-import { TurnState } from "./turn-machine.ts";
+import { TurnEvent, acceptsTurn } from "./turn-machine.ts";
 import { AppRoute, routeThread } from "./route.ts";
 import { ui } from "./ui.ts";
 import { type Block, type Segment, segmentsOf } from "./generative.ts";
@@ -210,18 +210,29 @@ const sidebarBody = (model: Model, h: H, inDrawer: boolean): Html => {
 };
 
 const noticeView = (model: Model, h: H): Html =>
-  Option.match(model.notice, {
-    onNone: () => null,
-    onSome: (notice) =>
-      h.div(
-        [h.Class(ui.notice), h.Role("alert")],
-        [
-          icon(h, "alert", 18),
-          h.span([h.Class(ui.noticeText)], [notice]),
-          iconButton(h, "close", "Dismiss", Message.ClickedDismissNotice(), "ghost", [], "iconSm"),
-        ],
-      ),
-  });
+  Option.match(
+    Option.orElse(model.notice, () => model.syncError),
+    {
+      onNone: () => null,
+      onSome: (notice) =>
+        h.div(
+          [h.Class(ui.notice), h.Role("alert")],
+          [
+            icon(h, "alert", 18),
+            h.span([h.Class(ui.noticeText)], [notice]),
+            iconButton(
+              h,
+              "close",
+              "Dismiss",
+              Message.ClickedDismissNotice(),
+              "ghost",
+              [],
+              "iconSm",
+            ),
+          ],
+        ),
+    },
+  );
 
 const savedText = (model: Model): string | undefined => {
   const hasData = Predicate.isTagged(model.route, "Home")
@@ -772,6 +783,13 @@ const composerBox = (model: Model, h: H, config: PartsConfig<Message>, running: 
   const empty = model.ui.composer.value.trim() === "";
   const uploading = model.attachments.some((image) => Option.isNone(image.uploaded));
   const canSend = (!empty || model.attachments.length > 0) && !uploading;
+  // From Home, Send starts a new thread, which nothing waits on.
+  const active = routeThread(model.route);
+  const turnAccepts = (event: Parameters<typeof acceptsTurn>[2]) =>
+    Option.match(active, {
+      onNone: () => true,
+      onSome: (threadId) => acceptsTurn(model.turns, threadId, event),
+    });
   const agent = agentNameOf(model);
   return h.div(
     [
@@ -868,13 +886,13 @@ const composerBox = (model: Model, h: H, config: PartsConfig<Message>, running: 
                   h.Class(button({ tone: "danger", size: "icon" })),
                   h.AriaLabel("Stop"),
                   h.Title("Stop"),
-                  h.Disabled(TurnState.guards.Stopping(model.turn)),
+                  h.Disabled(!turnAccepts(TurnEvent.Stop())),
                   h.OnClick(Message.ClickedStop()),
                 ],
                 [icon(h, "stop", 16)],
               )
             : iconButton(h, "send", "Send", Message.ClickedSend(), "primary", [
-                h.Disabled(!canSend || TurnState.guards.Sending(model.turn)),
+                h.Disabled(!canSend || !turnAccepts(TurnEvent.Send({ requestId: "" }))),
               ]),
         ],
       ),
