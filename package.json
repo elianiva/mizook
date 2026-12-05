@@ -18,34 +18,34 @@
     "typecheck": "tsrs --noEmit -p tsconfig.json && effect-tsrs diagnostics --strict --project tsconfig.json && tsrs --noEmit -p apps/web/tsconfig.json && effect-tsrs diagnostics --strict --project apps/web/tsconfig.json && tsrs --noEmit -p apps/web/tsconfig.sw.json && tsrs --noEmit -p apps/dashboard/tsconfig.json && effect-tsrs diagnostics --strict --project apps/dashboard/tsconfig.json && tsrs --noEmit -p packages/memory/tsconfig.json && effect-tsrs diagnostics --strict --project packages/memory/tsconfig.json && tsrs --noEmit -p packages/ui/tsconfig.json && effect-tsrs diagnostics --strict --project packages/ui/tsconfig.json && tsrs --noEmit -p packages/design/tsconfig.json && tsrs --noEmit -p packages/chat-sync/tsconfig.json && effect-tsrs diagnostics --strict --project packages/chat-sync/tsconfig.json && tsrs --noEmit -p packages/admin-api/tsconfig.json && effect-tsrs diagnostics --strict --project packages/admin-api/tsconfig.json"
   },
   "dependencies": {
-    "@alchemy.run/cloudflare": "2.0.0-beta.87",
-    "@chat-adapter/state-memory": "^4.41.1",
-    "@chat-adapter/telegram": "^4.41.1",
-    "@earendil-works/chord": "^1.2.0",
-    "@earendil-works/pi-ai": "^1.2.0",
-    "@earendil-works/pi-durable": "^1.2.0",
-    "@effect/platform-node": "^4.0.4",
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@chat-adapter/state-memory": "^4.45.0",
+    "@chat-adapter/telegram": "^4.45.0",
+    "@earendil-works/chord": "^1.8.0",
+    "@earendil-works/pi-ai": "^1.8.0",
+    "@earendil-works/pi-durable": "^1.8.0",
+    "@effect/platform-node": "4.1.7",
     "@mizook/admin-api": "workspace:*",
     "@mizook/chat-sync": "workspace:*",
     "@mizook/memory": "workspace:*",
-    "@opencode/codemode": "2.3.2",
-    "@typeonce/effect-machine": "0.47.1",
+    "@opencode/codemode": "2.4.5",
+    "@typeonce/effect-machine": "0.48.0",
     "@yielded/sync": "0.1.0-beta.5",
     "@yielded/sync-platform-cloudflare": "0.1.0-beta.5",
-    "alchemy": "2.0.0-beta.87",
-    "chat": "^4.41.1",
+    "alchemy": "2.0.0-beta.88",
+    "chat": "^4.45.0",
     "croner": "^11.0.1",
-    "effect": "4.1.4",
-    "marked": "18.2.1"
+    "effect": "4.1.7",
+    "marked": "18.4.0"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261117.1",
+    "@cloudflare/workers-types": "^5.20261203.1",
     "@effect/language-service": "0.87.5",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "@yielded/effect-tsrs": "0.2.3",
-    "lefthook": "2.2.2",
-    "tsrs": "7.1.0-beta.tsrs2",
-    "vite-plus": "1.7.0"
+    "lefthook": "2.3.1",
+    "tsrs": "7.1.0-beta.tsrs9",
+    "vite-plus": "1.9.0"
   },
   "packageManager": "pnpm@11.15.1"
 }

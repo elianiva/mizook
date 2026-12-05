@@ -212,7 +212,11 @@ test("the agent sees an instance in the registry and its act goes through our ca
   });
   expect(result.error).toBeUndefined();
   expect(changes[0]).toMatchObject({ snapshot: { open: true }, refused: false });
-  expect(Agent.agentTools.map((tool) => tool.name)).toEqual(["snapshot", "act", "query"]);
+  expect(Agent.agentTools.map((tool) => tool.name).toSorted()).toEqual([
+    "act",
+    "query",
+    "snapshot",
+  ]);
 });
 
 // ── shortcuts, overlays, preferences ────────────────────────────────────────

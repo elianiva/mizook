@@ -15,7 +15,8 @@ allowBuilds:
   sharp: true
   workerd: true
 overrides:
-  effect: 4.1.4
+  effect: 4.1.7
+  "@effect/platform-node": 4.1.7
 minimumReleaseAge: 0
 trustPolicyExclude:
   - "effect@4.0.0-beta.62"

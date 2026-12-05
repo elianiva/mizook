@@ -18,7 +18,7 @@
     "@fontsource/ibm-plex-mono": "^5.3.0"
   },
   "devDependencies": {
-    "@pandacss/dev": "2.5.0"
+    "@pandacss/dev": "2.6.0"
   },
   "peerDependencies": {
     "@pandacss/dev": "2.5.0"
