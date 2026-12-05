@@ -72,6 +72,8 @@ export const ThreadTranscript = Schema.Struct({
   approvals: Schema.Array(Approval),
   /** The reply in progress, as far as it has got. Gone once the turn's message lands. */
   streaming: Schema.optionalKey(Schema.String),
+  /** When the user last opened the thread, so the source keeps it over older ones. */
+  viewed: Schema.optionalKey(Schema.Finite),
 });
 export type ThreadTranscript = typeof ThreadTranscript.Type;
 
@@ -115,6 +117,8 @@ export const ChatEvent = Schema.TaggedUnion({
     append: Schema.optionalKey(Schema.String),
   },
   Agents: { agents: Schema.Array(Agent), defaultAgent: DefaultAgent },
+  /** A transcript the source loaded again from the agent. */
+  Transcript: { threadId: Schema.String, transcript: ThreadTranscript },
 });
 export type ChatEvent = typeof ChatEvent.Type;
 
@@ -177,8 +181,12 @@ const ArchiveThread = Action.make("archive", {
   error: ActionError,
 });
 
+/** `load` sends the thread's transcript back, as a replica that lacks it asks. */
 const Refresh = Action.make("refresh", {
-  payload: Schema.Struct({ threadId: Schema.optionalKey(Schema.String) }),
+  payload: Schema.Struct({
+    threadId: Schema.optionalKey(Schema.String),
+    load: Schema.optionalKey(Schema.Boolean),
+  }),
   success: Schema.Void,
   error: ActionError,
 });
@@ -265,11 +273,57 @@ const asThread = (thread: ThreadSummary, changes: Partial<ThreadSummary>): Threa
 export const withThread = (state: ChatState, thread: ThreadSummary): ChatState => ({
   ...state,
   threads: [thread, ...state.threads.filter((existing) => existing.id !== thread.id)],
-  transcripts: {
-    ...state.transcripts,
-    [thread.id]: state.transcripts[thread.id] ?? emptyTranscript,
-  },
 });
+
+/** A new thread, with an empty transcript. */
+export const withNewThread = (state: ChatState, thread: ThreadSummary): ChatState =>
+  withTranscript(withThread(state, thread), thread.id, emptyTranscript);
+
+/**
+ * The most JSON characters of transcripts the source keeps. A commit holds the
+ * whole state plus its events and receipt, and the source refuses one over
+ * 200,000 characters, so this leaves room for a 10,000-character reply (three
+ * copies, escaped) and the thread list. See `fitTranscripts`.
+ */
+export const TRANSCRIPT_BUDGET = 80_000;
+/** One thread's share, so the thread in use always fits beside the newest one. */
+const THREAD_BUDGET = TRANSCRIPT_BUDGET / 2;
+
+const jsonLength = (value: unknown): number => JSON.stringify(value).length;
+
+/**
+ * Every commit carries the whole state, and the source refuses one over its
+ * size limit, so the state keeps only the newest messages of the threads used
+ * last. The agent keeps every message; opening a thread loads it again.
+ * Archived threads keep no transcript.
+ */
+export const fitTranscripts = (state: ChatState): ChatState => {
+  const recency = (thread: ThreadSummary) =>
+    Math.max(thread.updated, state.transcripts[thread.id]?.viewed ?? 0);
+  const ranked = state.threads
+    .filter((thread) => !thread.archived && state.transcripts[thread.id] !== undefined)
+    .toSorted((a, b) => recency(b) - recency(a));
+  const transcripts: Record<string, ThreadTranscript> = {};
+  let left = TRANSCRIPT_BUDGET;
+  for (const thread of ranked) {
+    const transcript = state.transcripts[thread.id]!;
+    const room = Math.min(left, THREAD_BUDGET);
+    let used = jsonLength({ ...transcript, messages: [] });
+    let from = transcript.messages.length;
+    while (from > 0) {
+      const next = jsonLength(transcript.messages[from - 1]) + 1;
+      if (used + next > room) break;
+      used += next;
+      from -= 1;
+    }
+    // A thread with no message that fits is dropped whole, and loaded again when opened.
+    if (from > 0 && from === transcript.messages.length) continue;
+    transcripts[thread.id] =
+      from === 0 ? transcript : { ...transcript, messages: transcript.messages.slice(from) };
+    left -= used;
+  }
+  return { ...state, transcripts };
+};
 
 export const withTranscript = (
   state: ChatState,
@@ -332,6 +386,7 @@ export const applyEvent = (state: ChatState, event: ChatEvent): ChatState =>
         withStatus(state.transcripts[threadId] ?? emptyTranscript, running, approvals),
       ),
     Agents: ({ agents, defaultAgent }) => ({ ...state, agents, defaultAgent }),
+    Transcript: ({ threadId, transcript }) => withTranscript(state, threadId, transcript),
   });
 
 const optimistic = {
@@ -343,7 +398,7 @@ const optimistic = {
       state.agents[0];
     if (agent === undefined) return state;
     const at = Date.now();
-    return withThread(state, {
+    return withNewThread(state, {
       id: payload.id,
       title: "New chat",
       preview: "",

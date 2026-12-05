@@ -1,6 +1,8 @@
 import {
   applyEvent,
   ChatEvent,
+  fitTranscripts,
+  TRANSCRIPT_BUDGET,
   previewOf,
   titleOf,
   type ChatMessage,
@@ -134,4 +136,44 @@ test("an image-only message gets a preview and a name", () => {
   expect(previewOf("look at this", [image])).toBe("look at this");
   expect(titleOf(thread, "", [image])).toBe("Image");
   expect(titleOf({ ...thread, title: "Kept" }, "", [image])).toBe("Kept");
+});
+
+test("the source keeps the newest messages of the threads used last, within its budget", () => {
+  const big = (id: number): ChatMessage => ({ id, role: "agent", text: "x".repeat(9_000), at: id });
+  const threadOf = (id: string, updated: number, archived = false): ThreadSummary => ({
+    ...thread,
+    id,
+    updated,
+    archived,
+  });
+  const messages = Array.from({ length: 12 }, (_, index) => big(index + 1));
+  const state: ChatState = {
+    ...base,
+    threads: [
+      threadOf("old", 1),
+      threadOf("new", 3),
+      threadOf("viewed", 2),
+      threadOf("gone", 4, true),
+    ],
+    transcripts: {
+      old: { messages, running: false, approvals: [] },
+      new: { messages, running: false, approvals: [] },
+      viewed: { messages, running: true, approvals: [], viewed: 5 },
+      gone: { messages: [big(1)], running: false, approvals: [] },
+    },
+  };
+  const fitted = fitTranscripts(state);
+  // The thread opened last and the thread written last each get half the budget.
+  expect(fitted.transcripts.viewed?.messages.map((m) => m.id)).toEqual([9, 10, 11, 12]);
+  expect(fitted.transcripts.viewed?.running).toBe(true);
+  expect(fitted.transcripts.new?.messages.map((m) => m.id)).toEqual([9, 10, 11, 12]);
+  expect(fitted.transcripts).not.toHaveProperty("old");
+  expect(fitted.transcripts).not.toHaveProperty("gone");
+  expect(JSON.stringify(fitted.transcripts).length).toBeLessThanOrEqual(TRANSCRIPT_BUDGET);
+  // A state within the budget comes back whole.
+  const small: ChatState = {
+    ...base,
+    transcripts: { [thread.id]: { messages: [message], running: false, approvals: [] } },
+  };
+  expect(fitTranscripts(small)).toEqual(small);
 });

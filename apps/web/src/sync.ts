@@ -68,7 +68,12 @@ const toView = (replica: Client.State<typeof WebChat.spec>): SyncView => ({
   state: Option.fromNullishOr(replica.value?.source),
   connection: replica.connection,
   saved: replica.value !== undefined && replica.connection !== "live",
-  error: Option.fromNullishOr(replica.error?.message ?? replica.cacheError?.message),
+  // The client reconnects by itself while it is recovering; its error matters
+  // only once it stops trying.
+  error: Option.fromNullishOr(
+    (replica.connection === "parked" ? replica.error?.message : undefined) ??
+      replica.cacheError?.message,
+  ),
 });
 
 export const layer = Layer.effect(

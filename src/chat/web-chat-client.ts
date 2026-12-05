@@ -8,10 +8,11 @@ import { INTERNAL_PRINCIPAL } from "./web-chat-source.ts";
 
 const threadIdOf = (place: string): string => place.replace(/^web:/, "");
 
-// One append commits its text three times (command, event, result), and the
-// source refuses a commit over 600 KB, counted as 3 bytes per JSON character.
-// Escaping can double a code-heavy text, so a longer reply goes in several messages.
-const WEB_MESSAGE_MAX_CHARS = 20_000;
+// One append commits its text three times (command, event, result) beside the
+// whole source state, and the source refuses a commit over 600 KB, counted as
+// 3 bytes per JSON character. Escaping can double a code-heavy text, so a
+// longer reply goes in several messages. See TRANSCRIPT_BUDGET.
+const WEB_MESSAGE_MAX_CHARS = 10_000;
 
 // A getter, because the client spreads the identity on every request. A fixed
 // `Date.now() + …` would expire an hour after the isolate loaded this module.

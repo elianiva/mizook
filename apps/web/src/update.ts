@@ -247,13 +247,17 @@ const ArchiveThread = Command.define("ArchiveThread", {
     ),
 });
 
+/** `load` asks for the whole transcript: the source keeps only the threads used last. */
 const RefreshThread = Command.define("RefreshThread", {
-  args: { threadId: Schema.String },
+  args: { threadId: Schema.String, load: Schema.optionalKey(Schema.Boolean) },
   messages: [Message.Refreshed, Message.FailedRefresh],
-  execute: ({ threadId }) =>
+  execute: ({ threadId, load }) =>
     Effect.gen(function* () {
       const sync = yield* ChatSync;
-      const command = yield* sync.submit(WebChat.actions.refresh, { threadId });
+      const command = yield* sync.submit(WebChat.actions.refresh, {
+        threadId,
+        ...(load !== undefined && { load }),
+      });
       yield* command.awaitResult;
       return Message.Refreshed();
     }).pipe(
@@ -557,6 +561,12 @@ const applyBootstrap = (
   };
 };
 
+const loadThread = (route: AppRoute) =>
+  Option.match(routeThread(route), {
+    onNone: () => [],
+    onSome: (threadId) => [RefreshThread({ threadId, load: true })],
+  });
+
 export const init = (flags: Flags, url: Url) => {
   const route = urlToAppRoute(url);
   const model = Model.make({
@@ -586,7 +596,7 @@ export const init = (flags: Flags, url: Url) => {
     copied: Option.none(),
     toast: Option.none(),
   });
-  return { model, commands: [FocusComposer({ always: false })] };
+  return { model, commands: [FocusComposer({ always: false }), ...loadThread(route)] };
 };
 
 type UpdateReturn = Update.Return<Model, Message, UiRegistry | ChatSync>;
@@ -660,7 +670,10 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         armedArchive: Confirmation.Resting(),
       };
       const drawer = setDrawer(next, false);
-      return { model: { ...next, ui: drawer.ui }, commands: drawer.commands };
+      return {
+        model: { ...next, ui: drawer.ui },
+        commands: [...drawer.commands, ...loadThread(route)],
+      };
     },
 
     CompletedNavigation: () => ({ model }),
@@ -858,6 +871,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
           ...drawer.commands,
           ScrollToBottom(),
           FocusComposer({ always: false }),
+          ...loadThread(route),
         ],
       };
     },

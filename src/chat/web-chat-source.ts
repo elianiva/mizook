@@ -8,8 +8,10 @@ import {
   ThreadTranscript,
   WebChat,
   emptyTranscript,
+  fitTranscripts,
   previewOf,
   titleOf,
+  withNewThread,
   withThread,
   withLive,
   withStatus,
@@ -84,6 +86,13 @@ const transcriptOf = (state: WebState): ThreadTranscript => ({
 const approvalsOf = (status: WebStatus): ReadonlyArray<Approval> =>
   status.approvals.map(({ id, summary, match, created }) => ({ id, summary, match, created }));
 
+/** Every commit fits the transcripts into the source's size limit. */
+const commit = <Result>(plan: {
+  readonly state: ServerState;
+  readonly events: ReadonlyArray<ChatEvent>;
+  readonly result: Result;
+}) => Server.commit({ ...plan, state: { ...plan.state, chat: fitTranscripts(plan.state.chat) } });
+
 const same = (left: unknown, right: unknown): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
 
@@ -120,7 +129,7 @@ const initialize = (env: Env) =>
         states.map(({ thread, state }) => [thread.id, transcriptOf(state)]),
       ),
     };
-    return { chat, nextMessageId } satisfies ServerState;
+    return { chat: fitTranscripts(chat), nextMessageId } satisfies ServerState;
   });
 
 const create = (state: ServerState, payload: { readonly id: string; readonly agent?: string }) =>
@@ -128,8 +137,7 @@ const create = (state: ServerState, payload: { readonly id: string; readonly age
     const id = payload.id.trim();
     if (id === "") return yield* Effect.fail({ reason: "Give the chat an id." });
     const existing = threadOf(state, id);
-    if (existing !== undefined)
-      return Server.commit({ state, events: [], result: { thread: existing } });
+    if (existing !== undefined) return commit({ state, events: [], result: { thread: existing } });
     const agent =
       payload.agent === undefined
         ? (state.chat.agents.find((candidate) => candidate.slug === state.chat.defaultAgent.slug) ??
@@ -146,8 +154,8 @@ const create = (state: ServerState, payload: { readonly id: string; readonly age
       agent: { id: agent.id, slug: agent.slug, name: agent.name },
       archived: false,
     };
-    const chat = withThread(state.chat, thread);
-    return Server.commit({
+    const chat = withNewThread(state.chat, thread);
+    return commit({
       state: { ...state, chat },
       events: [ChatEvent.cases.Thread.make({ thread })],
       result: { thread },
@@ -191,7 +199,7 @@ const send = (
     const transcript = transcriptOfThread(state, thread.id);
     const alreadySent = transcript.messages.find((message) => message.requestId === requestId);
     if (alreadySent !== undefined)
-      return Server.commit({ state, events: [], result: { message: alreadySent } });
+      return commit({ state, events: [], result: { message: alreadySent } });
     const at = Date.now();
     const message: ChatMessage = {
       id: state.nextMessageId,
@@ -219,7 +227,7 @@ const send = (
         transcript.approvals,
       ),
     );
-    return Server.commit({
+    return commit({
       state: { chat, nextMessageId: state.nextMessageId + 1 },
       events: [
         ChatEvent.cases.Thread.make({ thread: updated }),
@@ -242,8 +250,8 @@ const stop = (env: Env, state: ServerState, payload: { readonly threadId: string
       agentOf(env, thread).webStop(`web:${thread.id}`),
     );
     const transcript = transcriptOfThread(state, thread.id);
-    if (!transcript.running) return Server.commit({ state, events: [], result: { ok } });
-    return Server.commit({
+    if (!transcript.running) return commit({ state, events: [], result: { ok } });
+    return commit({
       state: {
         ...state,
         chat: withTranscript(
@@ -282,7 +290,7 @@ const approve = (
     if (!acted) return yield* Effect.fail({ reason: "That approval expired." });
     const transcript = transcriptOfThread(state, thread.id);
     const approvals = transcript.approvals.filter((approval) => approval.id !== payload.approvalId);
-    return Server.commit({
+    return commit({
       state: {
         ...state,
         chat: withTranscript(state.chat, thread.id, withStatus(transcript, true, approvals)),
@@ -302,7 +310,7 @@ const rename = (
     const title = payload.title.replace(/\s+/g, " ").trim().slice(0, 120);
     if (title === "") return yield* Effect.fail({ reason: "Give the chat a name." });
     const updated: ThreadSummary = { ...thread, title, updated: Date.now() };
-    return Server.commit({
+    return commit({
       state: { ...state, chat: withThread(state.chat, updated) },
       events: [ChatEvent.cases.Thread.make({ thread: updated })],
       result: { thread: updated },
@@ -320,12 +328,11 @@ const autoTitle = (
   Effect.gen(function* () {
     const thread = threadOf(state, payload.threadId);
     if (thread === undefined) return yield* Effect.fail({ reason: "That chat is gone." });
-    if (thread.title !== payload.from)
-      return Server.commit({ state, events: [], result: { thread } });
+    if (thread.title !== payload.from) return commit({ state, events: [], result: { thread } });
     const title = payload.title.replace(/\s+/g, " ").trim().slice(0, 120);
     if (title === "") return yield* Effect.fail({ reason: "The name came back empty." });
     const updated: ThreadSummary = { ...thread, title, updated: Date.now() };
-    return Server.commit({
+    return commit({
       state: { ...state, chat: withThread(state.chat, updated) },
       events: [ChatEvent.cases.Thread.make({ thread: updated })],
       result: { thread: updated },
@@ -337,26 +344,59 @@ const archive = (state: ServerState, payload: { readonly threadId: string }) =>
     const thread = threadOf(state, payload.threadId);
     if (thread === undefined) return yield* Effect.fail({ reason: "That chat is gone." });
     const updated: ThreadSummary = { ...thread, archived: true, updated: Date.now() };
-    return Server.commit({
+    return commit({
       state: { ...state, chat: withThread(state.chat, updated) },
       events: [ChatEvent.cases.Thread.make({ thread: updated })],
       result: undefined,
     });
   });
 
-const refresh = (env: Env, state: ServerState, payload: { readonly threadId?: string }) =>
+const refresh = (
+  env: Env,
+  state: ServerState,
+  payload: { readonly threadId?: string; readonly load?: boolean },
+) =>
   Effect.gen(function* () {
     if (payload.threadId !== undefined) {
       const thread = threadOf(state, payload.threadId);
       if (thread === undefined) return yield* Effect.fail({ reason: "That chat is gone." });
+      if (payload.load === true) {
+        // The kept transcript may be only its newest messages, so the agent's copy wins.
+        const saved = transcriptOf(
+          yield* promise("load a web thread", () =>
+            agentOf(env, thread).webState(`web:${thread.id}`, 0),
+          ),
+        );
+        const kept = transcriptOfThread(state, thread.id);
+        const transcript: ThreadTranscript = {
+          ...saved,
+          ...(kept.streaming !== undefined && { streaming: kept.streaming }),
+          viewed: Date.now(),
+        };
+        const chat = fitTranscripts(withTranscript(state.chat, thread.id, transcript));
+        const nextMessageId = saved.messages.reduce(
+          (next, message) => Math.max(next, message.id + 1),
+          state.nextMessageId,
+        );
+        return commit({
+          state: { chat, nextMessageId },
+          events: [
+            ChatEvent.cases.Transcript.make({
+              threadId: thread.id,
+              transcript: chat.transcripts[thread.id] ?? emptyTranscript,
+            }),
+          ],
+          result: undefined,
+        });
+      }
       const status = yield* promise("refresh a web thread", () =>
         agentOf(env, thread).webStatus(`web:${thread.id}`),
       );
       const transcript = transcriptOfThread(state, thread.id);
       const approvals = approvalsOf(status);
       if (transcript.running === status.running && same(transcript.approvals, approvals))
-        return Server.commit({ state, events: [], result: undefined });
-      return Server.commit({
+        return commit({ state, events: [], result: undefined });
+      return commit({
         state: {
           ...state,
           chat: withTranscript(
@@ -396,7 +436,7 @@ const refresh = (env: Env, state: ServerState, payload: { readonly threadId?: st
         events = [...events, ChatEvent.cases.Thread.make({ thread: nextThread })];
       return nextThread;
     });
-    return Server.commit({
+    return commit({
       state: {
         ...state,
         chat: {
@@ -437,7 +477,7 @@ const appendAgent = (
       preview: previewOf(text),
       updated: at,
     };
-    return Server.commit({
+    return commit({
       state: {
         chat: withTranscript(withThread(state.chat, updated), thread.id, {
           ...transcript,
@@ -466,8 +506,8 @@ const setStatus = (
     if (thread === undefined) return yield* Effect.fail({ reason: "That chat is gone." });
     const transcript = transcriptOfThread(state, thread.id);
     if (transcript.running === payload.running && same(transcript.approvals, payload.approvals))
-      return Server.commit({ state, events: [], result: undefined });
-    return Server.commit({
+      return commit({ state, events: [], result: undefined });
+    return commit({
       state: {
         ...state,
         chat: withTranscript(
@@ -496,13 +536,13 @@ const setLive = (
     if (thread === undefined) return yield* Effect.fail({ reason: "That chat is gone." });
     const transcript = transcriptOfThread(state, thread.id);
     const shown = transcript.streaming ?? "";
-    if (shown === payload.text) return Server.commit({ state, events: [], result: undefined });
+    if (shown === payload.text) return commit({ state, events: [], result: undefined });
     // A reply grows a token at a time, so most events carry only the new tokens.
     const change =
       shown !== "" && payload.text.startsWith(shown)
         ? { append: payload.text.slice(shown.length) }
         : { text: payload.text };
-    return Server.commit({
+    return commit({
       state: {
         ...state,
         chat: withTranscript(state.chat, thread.id, withLive(transcript, payload.text)),

@@ -37,8 +37,26 @@ export class WebChatObject extends DurableObject<Env> {
     );
   }
 
+  private awake: ReturnType<typeof setInterval> | undefined;
+
+  /**
+   * The sync host closes every socket when the object starts again after
+   * hibernating, and a background tab pings only once a minute, so an idle
+   * object would drop the browser on each ping. A pending timer stops the
+   * object from hibernating while a socket is open; the pings keep it in memory.
+   */
+  private stayAwake(): void {
+    if (this.awake !== undefined) return;
+    this.awake = setInterval(() => {
+      if (this.ctx.getWebSockets().length > 0) return;
+      clearInterval(this.awake);
+      this.awake = undefined;
+    }, 30_000);
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const handlers = await this.ready;
+    if (request.headers.get("upgrade")?.toLowerCase() === "websocket") this.stayAwake();
     return Effect.runPromise(
       handlers.fetch(request).pipe(
         Effect.catchIf(
