@@ -1,0 +1,189 @@
+// The web chat send path, from the browser's sync client through the web chat
+// source to the agent (src/chat/web-chat-source.ts, src/bot.ts, src/agent.ts).
+//
+// The source runs one action at a time. `send` holds that lock while it calls
+// the agent's `webTurn`, which runs `Agent.begin`, and then commits the user's
+// message. The host times out an action after 15 s, counting the wait for the
+// lock, and rolls it back. The agent call is not rolled back. The browser's
+// client gives up on a command after 10 s, and later looks up its result or
+// executes it again with the same request id.
+//
+// IDEMPOTENT_BEGIN is the fix: `beginWebTurn` remembers the request ids it has
+// taken and ignores a repeat. REPORT_RUNNING is the second half: the repeat
+// reports whether a turn still runs, so the source does not mark a finished
+// thread as running.
+//
+// The agent's turn ends with `setStatus(false)`, which waits for the lock.
+type Req;
+
+type Cmd = | Pending | Executing | Unknown | Done
+type Lock = | Free | Calling { req: Req } | Returned { req: Req, running: Bool }
+
+const IDEMPOTENT_BEGIN: Bool;
+const MAX_RETRIES: Int;
+const REPORT_RUNNING: Bool;
+
+struct State {
+    cmd: Map<Req, Cmd>,
+    retries: Map<Req, 0..=MAX_RETRIES>,
+    lock: Lock,
+    // Requests whose user message is in the source's transcript.
+    committed: Set<Req>,
+    // How many times `Agent.begin` took each request: each one appends the
+    // message to memory and submits it to the model.
+    begins: Map<Req, 0..=3>,
+    running: Bool,
+    // The source's `running` for the thread, and whether the agent's closing
+    // `setStatus(false)` still waits to be written.
+    shown_running: Bool,
+    status_pending: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            cmd: { r -> Pending for r: Req },
+            retries: { r -> 0 for r: Req },
+            lock: Free,
+            committed: {},
+            begins: { r -> 0 for r: Req },
+            running: false,
+            shown_running: false,
+            status_pending: false,
+        }
+    }
+
+    // The client sends the command.
+    action execute(self, r: Req) -> State {
+        require self.cmd[r] == Pending;
+        Self { ..self, cmd: self.cmd.update(r, Executing) }
+    }
+
+    // The reconcile loop: a lookup finds the result, or the command goes again.
+    action reconcile(self, r: Req) -> State {
+        require self.cmd[r] == Unknown;
+        require self.retries[r] < MAX_RETRIES;
+        let retries = self.retries.update(r, self.retries[r] + 1);
+        if r in self.committed {
+            Self { ..self, retries, cmd: self.cmd.update(r, Done) }
+        } else {
+            Self { ..self, retries, cmd: self.cmd.update(r, Executing) }
+        }
+    }
+
+    // The source takes the lock. A request it already committed answers at once.
+    action acquire(self, r: Req) -> State {
+        require self.cmd[r] == Executing;
+        require self.lock == Free;
+        if r in self.committed {
+            Self { ..self, cmd: self.cmd.update(r, Done) }
+        } else {
+            Self { ..self, lock: Calling { req: r } }
+        }
+    }
+
+    // `webTurn` runs in the agent's Durable Object.
+    action begin(self) -> State {
+        require let Calling { req } = self.lock;
+        let again = self.begins[req] > 0;
+        let begins = if IDEMPOTENT_BEGIN && again { self.begins } else { self.begins.update(req, self.begins[req] + 1) };
+        let running = if IDEMPOTENT_BEGIN && again { self.running } else { true };
+        Self { ..self, begins, running, lock: Returned { req, running } }
+    }
+
+    action commit(self) -> State {
+        require let Returned { req, running } = self.lock;
+        let cmd = if self.cmd[req] == Executing { self.cmd.update(req, Done) } else { self.cmd };
+        let shown = if REPORT_RUNNING { running } else { true };
+        Self { ..self, lock: Free, committed: self.committed | {req}, cmd, shown_running: shown }
+    }
+
+    // The host's 15 s timeout: the action rolls back and every socket closes.
+    action source_timeout(self) -> State {
+        let r = match self.lock { Free => None, Calling { req } => Some(req), Returned { req, running } => Some(req) };
+        require let Some(req) = r;
+        let cmd = if self.cmd[req] == Executing { self.cmd.update(req, Unknown) } else { self.cmd };
+        Self { ..self, lock: Free, cmd }
+    }
+
+    // The client's 10 s timeout. The source keeps going.
+    action client_timeout(self, r: Req) -> State {
+        require self.cmd[r] == Executing;
+        Self { ..self, cmd: self.cmd.update(r, Unknown) }
+    }
+
+    action finish(self) -> State {
+        require self.running;
+        Self { ..self, running: false, status_pending: true }
+    }
+
+    // The closing setStatus(false) takes the lock.
+    action publish_status(self) -> State {
+        require self.status_pending;
+        require self.lock == Free;
+        Self { ..self, status_pending: false, shown_running: false }
+    }
+
+    action next(self) -> State {
+        any {
+            any r: Req { any { self.execute(r), self.reconcile(r), self.acquire(r), self.client_timeout(r) } },
+            self.begin(),
+            self.commit(),
+            self.source_timeout(),
+            self.finish(),
+            self.publish_status(),
+        }
+    }
+
+    // Each message the user sent reaches the agent once.
+    fn begins_once(self) -> Bool {
+        all r: Req { self.begins[r] <= 1 }
+    }
+
+    // The thread shows as running only while a turn runs or its end is on the way.
+    fn status_true(self) -> Bool {
+        self.shown_running ==> (self.running || self.status_pending)
+    }
+
+    // A message the agent answers is in the transcript once the client settles.
+    fn no_orphan_turn(self) -> Bool {
+        all r: Req { (self.cmd[r] == Done && self.begins[r] > 0) ==> r in self.committed }
+    }
+}
+
+model current_send {
+    type Req = {r1};
+    const IDEMPOTENT_BEGIN = false;
+    const REPORT_RUNNING = false;
+    const MAX_RETRIES = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::begins_once];
+    deadlock = false;
+    expect = invariant(State::begins_once);
+}
+
+// With the repeat ignored but reported as `running: true`, a finished thread
+// shows as running.
+model unreported_status {
+    type Req = {r1};
+    const IDEMPOTENT_BEGIN = true;
+    const REPORT_RUNNING = false;
+    const MAX_RETRIES = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::status_true];
+    deadlock = false;
+    expect = invariant(State::status_true);
+}
+
+model idempotent_send {
+    type Req = {r1, r2};
+    const IDEMPOTENT_BEGIN = true;
+    const REPORT_RUNNING = true;
+    const MAX_RETRIES = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::begins_once, State::no_orphan_turn, State::status_true];
+    deadlock = false;
+}

@@ -1,0 +1,284 @@
+// The web chat composer (apps/web/src/update.ts and turn-machine.ts).
+//
+// Send moves a composer to Sending and its result (SentMessage or FailedSend)
+// moves it back to Idle. Stop moves it to Stopping until Stopped or FailedStop.
+// Meanwhile the user can open another thread, start a new chat, or press Copy.
+//
+// PER_THREAD is the fixed design: every thread has its own machine, a send
+// names its request and only that request's result ends it, and after
+// SEND_WAIT the composer stops waiting while the sync client keeps the send.
+// With PER_THREAD = false the model follows the code before the fix, one wait
+// for the whole app:
+// - SentMessage for a thread other than the loaded one returns early, and the
+//   machine never sees it.
+// - Copy reports a failure as FailedSend, which ends any send.
+// - New chat resets the wait, so an old result can end the next send.
+// - Any stop result ends any stop.
+// LOSSY lets a result never arrive: the sync client stops retrying after 8
+// attempts, until Retry.
+type Thread;
+type Req;
+
+type Route = | Home | In { t: Thread }
+type Turn = | Idle | Sending { req: Req } | Stopping
+
+const PER_THREAD: Bool;
+const LOSSY: Bool;
+
+struct State {
+    route: Route,
+    // `model.thread` holds the routed thread. After New chat it is Idle until
+    // the next Synced.
+    loaded: Bool,
+    // The fixed design's machines, one per thread.
+    turns: Map<Thread, Turn>,
+    // The old design's one machine.
+    shared: Turn,
+    // Send commands whose result can still reach `update`, and their thread.
+    inflight: Map<Req, Thread>,
+    // Sends whose result never arrives.
+    lost: Map<Req, Thread>,
+    used: Set<Req>,
+    // The send each thread's composer waits on, until its result arrives.
+    waiting: Map<Thread, Req>,
+    // Stop commands in flight, and the threads whose composer waits on one.
+    stops: Set<Thread>,
+    stop_wait: Set<Thread>,
+    copying: Bool,
+}
+
+fn sending_for(turn: Turn, r: Req) -> Bool {
+    match turn { Idle => false, Sending { req } => req == r, Stopping => false }
+}
+
+fn is_idle(turn: Turn) -> Bool { turn == Idle }
+
+fn is_sending(turn: Turn) -> Bool {
+    match turn { Idle => false, Sending { req } => true, Stopping => false }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            route: Home,
+            loaded: false,
+            turns: { t -> Idle for t: Thread },
+            shared: Idle,
+            inflight: {},
+            lost: {},
+            used: {},
+            waiting: {},
+            stops: {},
+            stop_wait: {},
+            copying: false,
+        }
+    }
+
+    fn turn_of(self, t: Thread) -> Turn {
+        if PER_THREAD { self.turns[t] } else { self.shared }
+    }
+
+    fn with_turn(self, t: Thread, v: Turn) -> State {
+        if PER_THREAD { State { ..self, turns: self.turns.update(t, v) } } else { State { ..self, shared: v } }
+    }
+
+    // ClickedSend. From Home it makes a new thread and routes to it.
+    action click_send(self, r: Req, fresh: Thread) -> State {
+        let t = match self.route { Home => fresh, In { t } => t };
+        require is_idle(self.turn_of(t));
+        require !(r in self.used);
+        let loaded = match self.route { Home => false, In { t } => self.loaded };
+        let s = self.with_turn(t, Sending { req: r });
+        State {
+            ..s,
+            route: In { t },
+            loaded,
+            inflight: s.inflight.update(r, t),
+            used: s.used | {r},
+            waiting: s.waiting.update(t, r),
+        }
+    }
+
+    action click_thread(self, t: Thread) -> State {
+        Self { ..self, route: In { t }, loaded: false }
+    }
+
+    action new_chat(self) -> State {
+        if PER_THREAD {
+            Self { ..self, route: Home, loaded: false }
+        } else {
+            Self { ..self, route: Home, loaded: false, shared: Idle, waiting: {}, stop_wait: {} }
+        }
+    }
+
+    action synced(self) -> State {
+        require let In { t } = self.route;
+        Self { ..self, loaded: true }
+    }
+
+    action click_copy(self) -> State {
+        require !self.copying;
+        Self { ..self, copying: true }
+    }
+
+    action copy_failed(self) -> State {
+        require self.copying;
+        let shared = if !PER_THREAD && is_sending(self.shared) { Idle } else { self.shared };
+        Self { ..self, copying: false, shared }
+    }
+
+    action copied(self) -> State {
+        require self.copying;
+        Self { ..self, copying: false }
+    }
+
+    fn forget_wait(self, t: Thread, r: Req) -> Map<Thread, Req> {
+        if t in self.waiting.keys() && self.waiting[t] == r { self.waiting.remove(t) } else { self.waiting }
+    }
+
+    // SentMessage or FailedSend. The old code ignored SentMessage for a thread
+    // other than the loaded one; FailedSend always reached the machine.
+    action result(self, r: Req, ok: Bool) -> State {
+        require r in self.inflight.keys();
+        let t = self.inflight[r];
+        let s = Self { ..self, inflight: self.inflight.remove(r), waiting: self.forget_wait(t, r) };
+        if PER_THREAD {
+            if sending_for(s.turns[t], r) { s.with_turn(t, Idle) } else { s }
+        } else {
+            let elsewhere = match s.route { Home => false, In { t: shown } => s.loaded && shown != t };
+            if (ok && elsewhere) || !is_sending(s.shared) { s } else { State { ..s, shared: Idle } }
+        }
+    }
+
+    action deliver(self, r: Req) -> State {
+        any ok: Bool { self.result(r, ok) }
+    }
+
+    action lose(self, r: Req) -> State {
+        require LOSSY;
+        require r in self.inflight.keys();
+        Self { ..self, inflight: self.inflight.remove(r), lost: self.lost.update(r, self.inflight[r]) }
+    }
+
+    // SendQueued: past SEND_WAIT the composer stops waiting on the send.
+    action give_up(self, t: Thread) -> State {
+        require PER_THREAD;
+        require let Sending { req } = self.turns[t];
+        Self { ..self.with_turn(t, Idle), waiting: self.forget_wait(t, req) }
+    }
+
+    // ClickedStop, in the routed thread while its turn runs.
+    action click_stop(self) -> State {
+        require let In { t } = self.route;
+        require is_idle(self.turn_of(t));
+        let s = self.with_turn(t, Stopping);
+        State { ..s, stops: s.stops | {t}, stop_wait: s.stop_wait | {t} }
+    }
+
+    // Stopped or FailedStop.
+    action stop_result(self, t: Thread) -> State {
+        require t in self.stops;
+        let s = Self { ..self, stops: self.stops - {t}, stop_wait: self.stop_wait - {t} };
+        if self.turn_of(t) == Stopping { s.with_turn(t, Idle) } else { s }
+    }
+
+    action next(self) -> State {
+        any {
+            any r: Req, t: Thread { self.click_send(r, t) },
+            any t: Thread { self.click_thread(t) },
+            self.new_chat(),
+            self.synced(),
+            self.click_copy(),
+            self.copy_failed(),
+            self.copied(),
+            any r: Req, ok: Bool { self.result(r, ok) },
+            any r: Req { self.lose(r) },
+            any t: Thread { self.give_up(t) },
+            self.click_stop(),
+            any t: Thread { self.stop_result(t) },
+        }
+    }
+
+    // A send's wait has a result that can still end it.
+    fn never_stuck(self) -> Bool {
+        all t: Thread {
+            match self.turn_of(t) {
+                Idle => true,
+                Sending { req } => if PER_THREAD { true } else { self.inflight.len() > 0 },
+                Stopping => if PER_THREAD { t in self.stops } else { self.stops.len() > 0 },
+            }
+        }
+    }
+
+    // While a thread's send is in flight, its composer waits on exactly that
+    // send, so the same draft cannot go twice. Giving up ends the wait.
+    fn no_early_idle(self) -> Bool {
+        all t in self.waiting.keys() { sending_for(self.turn_of(t), self.waiting[t]) }
+    }
+
+    fn no_early_stop_idle(self) -> Bool {
+        all t in self.stop_wait { self.turn_of(t) == Stopping }
+    }
+
+    // Every send's wait ends, even when its result never arrives.
+    fn frees() -> Temporal {
+        all t: Thread {
+            leads_to(|s: State| is_sending(s.turn_of(t)), |s: State| !is_sending(s.turn_of(t)))
+        }
+    }
+}
+
+// Send in A, open B, B loads, A's result: the composer waits forever.
+model current_composer {
+    type Thread = {t1, t2};
+    type Req = {r1, r2};
+    const PER_THREAD = false;
+    const LOSSY = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::never_stuck];
+    deadlock = false;
+    expect = invariant(State::never_stuck);
+}
+
+// Copy fails during a send, or an old result lands after New chat.
+model current_composer_early_idle {
+    ..current_composer;
+    invariants = [State::no_early_idle];
+    expect = invariant(State::no_early_idle);
+}
+
+model per_thread_composer {
+    type Thread = {t1, t2};
+    type Req = {r1, r2, r3};
+    const PER_THREAD = true;
+    const LOSSY = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::never_stuck, State::no_early_idle, State::no_early_stop_idle];
+    deadlock = false;
+}
+
+// The composer gives up on its own, so a lost result cannot hold it.
+model per_thread_frees {
+    type Thread = {t1, t2};
+    type Req = {r1, r2};
+    const PER_THREAD = true;
+    const LOSSY = true;
+    init = State::init;
+    next = State::next;
+    properties = [State::frees];
+    // Results that are not lost arrive, and SEND_WAIT passes.
+    fairness = [
+        all r: Req { weakly_fair(|s: State| s.deliver(r)) },
+        all t: Thread { weakly_fair(|s: State| s.give_up(t)) },
+    ];
+    deadlock = false;
+}
+
+// Without giving up, a lost result holds the old composer.
+model current_frees {
+    ..per_thread_frees;
+    const PER_THREAD = false;
+    expect = property(State::frees);
+}
