@@ -1,0 +1,6 @@
+% The Worker and the shared packages do not call global `fetch`.
+%
+% Reach the network through Effect's `HttpClient`, or through a service interface the module defines. A binding's `.fetch` method is fine.
+ref(_, "fetch", "call", File, Line),
+matchesRegex(File, "^(src|packages/(memory|chat-sync|admin-api))/"),
+notMatchesRegex(File, "[.]test[.]ts$|/test/")

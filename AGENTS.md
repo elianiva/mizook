@@ -1,7 +1,7 @@
 # Mizook
 
 - Read `CONTEXT.md` for the vocabulary code and copy use.
-- Verify with `vp check`, `pnpm typecheck`, and `vp test`.
+- Verify with `vp check`, `pnpm guard`, `pnpm typecheck`, and `vp test`.
 - Write commit subjects as plain sentences, with no `feat:` or `chore:` prefix.
 - Never run `alchemy deploy` or `alchemy destroy` without explicit approval.
 - Use only `tsrs` for type checks and type-aware linting, and `effect-tsrs` for Effect diagnostics. Never run `tsc` or `tsgolint`, and do not add `typescript`: Oxlint's `typeAware` and `typeCheck` run on `tsrs-lint`, which Vite+ ships.
@@ -9,6 +9,12 @@
 - `packages/memory` knows nothing about Cloudflare, Telegram, or any model.
 - The dashboard is `apps/dashboard`: Foldkit, with styles written through Panda's `css()` and no rounded corners. It reads only `/admin/api`; the Worker's `src/admin` owns that API and the Access check.
 - Failures are tagged errors (`Data.TaggedError`), never a bare `Error` in an Effect failure channel.
+- `pnpm guard` runs the semguard rules in `.semguard/rules`. Change a rule and its row in `docs/guardrails.md` together. A violation is an error: fix the code instead of suppressing the rule.
+- Effect diagnostics that are errors in `pnpm typecheck`: no `try/catch` in `Effect.gen`, no floating Effects, no global `Error` in failures, no `Effect.run*` inside an Effect, and no `Math.random`, `console`, or global timers inside an Effect. `globalDateInEffect`, `strictEffectProvide`, `nodeBuiltinImport`, `globalFetchInEffect`, `anyUnknownInErrorContext`, and `unsafeEffectTypeAssertion` stay at their default level until the existing violations are fixed.
+- `Effect.run*` runs only at entry points. The Worker, the Durable Objects, the Hub, `src/admin`, the browser entries, and a few synchronous bridges named in `effect-run-at-entry-points` are allowed.
+- `src/` and `apps/` never import Alchemy. `packages/memory` imports no host, chat, or model SDK. `apps/` imports nothing from `src/`.
+- `src/` and the shared packages never call global `fetch` or `new Error`. The apps import no stylesheet except their `styles.css`.
+- Read `.repos/effect/LLMS.md` before writing Effect code, and copy patterns from `.repos/effect` instead of guessing. `pnpm vendor:effect` clones it at the installed version, and `.agents/setup` runs it. Never import from it or edit it.
 
 <!--VITE PLUS START-->
 

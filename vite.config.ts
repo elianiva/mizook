@@ -2,6 +2,7 @@ import { defineConfig } from "vite-plus";
 
 const ignoredPaths = [
   ".git/**",
+  ".repos/**",
   ".alchemy/**",
   ".wrangler/**",
   "node_modules/**",

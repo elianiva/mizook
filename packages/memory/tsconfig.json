@@ -17,9 +17,35 @@
         "overrides": [
           {
             "include": ["test/**/*.ts"],
-            "options": { "allowedUnstableApis": ["effect/Arbitrary"] }
+            "options": {
+              "allowedUnstableApis": ["effect/Arbitrary"]
+            }
           }
-        ]
+        ],
+        "diagnosticSeverity": {
+          "floatingEffect": "error",
+          "floatingEffectInVitest": "error",
+          "missingEffectError": "error",
+          "missingEffectContext": "error",
+          "tryCatchInEffectGen": "error",
+          "globalErrorInEffectFailure": "error",
+          "globalErrorInEffectCatch": "error",
+          "unknownInEffectCatch": "error",
+          "runEffectInsideEffect": "error",
+          "multipleEffectProvide": "error",
+          "schemaSyncInEffect": "error",
+          "abortControllerInEffect": "error",
+          "lazyPromiseInEffectSync": "error",
+          "globalRandomInEffect": "error",
+          "globalTimersInEffect": "error",
+          "processEnvInEffect": "error",
+          "effectTryWithoutCatch": "error",
+          "catchUnfailableEffect": "error",
+          "returnEffectInGen": "error",
+          "extendsNativeError": "error",
+          "leakingRequirements": "error",
+          "scopeInLayerEffect": "error"
+        }
       }
     ]
   },
