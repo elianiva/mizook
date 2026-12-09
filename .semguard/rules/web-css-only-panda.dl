@@ -1,0 +1,6 @@
+% The apps style through Panda's `css()`, so a source file imports no stylesheet of its own.
+%
+% Add the style to `css({ ... })` with tokens from `packages/design`. A package's stylesheet and `styles.css`, which declares Panda's layers, are allowed.
+ts:import(File, _, Target, _, Line),
+matchesRegex(File, "^apps/(web|dashboard)/src/"),
+matchesRegex(Target, "^apps/(web|dashboard)/src/.*[.]css$"), notEndsWith(Target, "/styles.css")

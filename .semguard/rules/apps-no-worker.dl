@@ -1,0 +1,6 @@
+% The dashboard and the web app talk to the Worker over HTTP, never through its code.
+%
+% The dashboard reads only `/admin/api`, which `src/admin` owns. Share a type through `packages/admin-api` or `packages/chat-sync`.
+ref(_, Target, _, File, Line),
+startsWith(File, "apps/"),
+startsWith(Target, "src/")

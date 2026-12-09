@@ -1,0 +1,8 @@
+% `Effect.run*` belongs at an entry point: a browser entry, the service worker, the PWA registration, the Worker, a Durable Object, the Hub, the admin API boundary, a test, the Alchemy stack, or a script.
+%
+% `src/state.ts`, `sync.ts`, and `turn-machine.ts` run a synchronous Effect for a caller that cannot await.
+%
+% Return the Effect and let the entry run it. Running one inside other code escapes the Layer, scope, and tracing that the entry provides.
+run_method("runPromise"). run_method("runPromiseExit"). run_method("runSync"). run_method("runSyncExit"). run_method("runFork"). run_method("runCallback").
+ts:method_call(_, Name, File, Line), run_method(Name),
+notMatchesRegex(File, "(^|/)(entry|worker|sw|pwa|hub)[.]ts$|-object[.]ts$|^src/admin/|^src/state[.]ts$|^apps/web/src/(sync|turn-machine)[.]ts$|[.]test[.]ts$|^(test|scripts)/|/test/|^alchemy[.]run[.]ts$")

@@ -1,0 +1,7 @@
+% Alchemy and infrastructure live only in the root `alchemy.run.ts`.
+%
+% Pass what the Worker needs through its bindings and `Env`. `src/`, `apps/`, and `packages/` never import Alchemy.
+ref(_, Target, _, File, Line),
+matchesRegex(Target, "^(alchemy([#/]|$)|@alchemy[.]run/)"),
+File != "alchemy.run.ts",
+notStartsWith(File, "scripts/")

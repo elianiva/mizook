@@ -1,0 +1,6 @@
+% The Worker and the shared packages fail with a tagged error, never a bare `Error`.
+%
+% Declare a `Data.TaggedError` (see `src/errors.ts`) and fail with `Effect.fail(new MyError(...))`. A bare `Error` has no tag, so a caller cannot recover from it by name.
+ref(_, "Error", "call", File, Line),
+matchesRegex(File, "^(src|packages/(memory|chat-sync|admin-api))/"),
+notMatchesRegex(File, "[.]test[.]ts$|/test/")

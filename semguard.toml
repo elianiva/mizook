@@ -1,0 +1,21 @@
+# semguard: rules over this program's graph. See https://github.com/leostera/semguard.
+
+[files]
+# Excluded from the program, as globs relative to this file.
+exclude = [".repos/**", "**/styled-system/**", "**/dist/**", ".alchemy/**"]
+
+[rules]
+packs = ["typescript"]
+dir = ".semguard/rules"
+warn = []
+deny = [
+  "src-no-alchemy",
+  "memory-no-host",
+  "apps-no-worker",
+  "no-bare-error",
+  "no-raw-fetch",
+  "effect-run-at-entry-points",
+  "web-css-only-panda",
+  "typescript/no-console",
+]
+off = []

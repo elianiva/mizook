@@ -11,7 +11,35 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "plugins": [{ "name": "@effect/language-service" }]
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnosticSeverity": {
+          "floatingEffect": "error",
+          "floatingEffectInVitest": "error",
+          "missingEffectError": "error",
+          "missingEffectContext": "error",
+          "tryCatchInEffectGen": "error",
+          "globalErrorInEffectFailure": "error",
+          "globalErrorInEffectCatch": "error",
+          "unknownInEffectCatch": "error",
+          "runEffectInsideEffect": "error",
+          "multipleEffectProvide": "error",
+          "schemaSyncInEffect": "error",
+          "abortControllerInEffect": "error",
+          "lazyPromiseInEffectSync": "error",
+          "globalRandomInEffect": "error",
+          "globalTimersInEffect": "error",
+          "processEnvInEffect": "error",
+          "effectTryWithoutCatch": "error",
+          "catchUnfailableEffect": "error",
+          "returnEffectInGen": "error",
+          "extendsNativeError": "error",
+          "leakingRequirements": "error",
+          "scopeInLayerEffect": "error"
+        }
+      }
+    ]
   },
   "include": ["src"]
 }

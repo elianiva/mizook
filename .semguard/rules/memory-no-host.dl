@@ -1,0 +1,6 @@
+% `packages/memory` knows nothing about Cloudflare, Telegram, or any model.
+%
+% Define an interface in the package and let the Worker implement it. The package imports no host SDK, chat SDK, model SDK, app, or Worker module.
+ref(_, Target, _, File, Line),
+startsWith(File, "packages/memory/src/"),
+matchesRegex(Target, "^(cloudflare:|@cloudflare/|alchemy([#/]|$)|@alchemy[.]run/|chat([#/]|$)|@chat-adapter/|@earendil-works/|@opencode/|@yielded/sync-platform-cloudflare|apps/|src/)")

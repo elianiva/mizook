@@ -26,6 +26,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: leostera/semguard@v0.8
+
   typecheck:
     runs-on: ubuntu-latest
     steps:
@@ -65,7 +77,7 @@ jobs:
   # Cloudflare is the deploy target (Alchemy), as in quorum. Only a push to the default branch
   # deploys, and only once every check has passed.
   deploy:
-    needs: [check, typecheck, test, build]
+    needs: [check, guard, typecheck, test, build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     environment:

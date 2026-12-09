@@ -11,3 +11,6 @@ fi
 
 echo "==> pnpm install"
 time pnpm install --frozen-lockfile
+
+echo "==> Vendor the Effect source for reference"
+bash scripts/vendor-effect.sh
