@@ -12,6 +12,7 @@ const ignoredPaths = [
 ];
 
 export default defineConfig({
+  test: { exclude: ["**/node_modules/**", ".repos/**"] },
   fmt: { ignorePatterns: [...ignoredPaths, "**/*.d.ts"] },
   lint: {
     ignorePatterns: ignoredPaths,
