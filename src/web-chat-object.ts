@@ -6,6 +6,40 @@ import { makeWebChatServer } from "./chat/web-chat-source.ts";
 import type { Env } from "./env.ts";
 
 /**
+ * Schema version 2 dropped the transcripts from the snapshot and their events,
+ * and the sync host refuses to open a source stored at another version. This
+ * stamps the stored head with version 2 under a new authority generation, so
+ * every replica takes a fresh snapshot instead of replaying version 1 events;
+ * the private-state migration in `web-chat-source.ts` then keeps the old
+ * transcripts for the agents to take.
+ */
+const startSchemaVersion2 = (sql: SqlStorage): void => {
+  const table = sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_head'");
+  if (table.toArray().length === 0) return;
+  const row = sql
+    .exec<{ value: string }>("SELECT value FROM sync_head WHERE singleton = 1")
+    .toArray()[0];
+  if (row === undefined) return;
+  const head = JSON.parse(row.value) as {
+    schemaVersion: number;
+    position: { sourceAuthorityGeneration: string; cursor: number };
+  };
+  if (head.schemaVersion !== 1) return;
+  const generation = crypto.randomUUID();
+  const next = {
+    ...head,
+    schemaVersion: 2,
+    position: { ...head.position, sourceAuthorityGeneration: generation },
+  };
+  sql.exec(
+    "UPDATE sync_head SET generation = ?, value = ? WHERE singleton = 1",
+    generation,
+    JSON.stringify(next),
+  );
+  sql.exec("DELETE FROM sync_events");
+};
+
+/**
  * The web chat source. Its Durable Object storage, replay log, receipts, and
  * Effect RPC WebSocket all belong to this one object, so the browser replica
  * and the agent append through the same writer.
@@ -15,6 +49,7 @@ export class WebChatObject extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    ctx.storage.transactionSync(() => startSchemaVersion2(ctx.storage.sql));
     const ready = Deferred.makeUnsafe<Cloudflare.Handlers, string>();
     this.ready = Effect.runPromise(Deferred.await(ready));
     const start = Effect.gen(function* () {
