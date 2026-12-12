@@ -1,18 +1,11 @@
-import { WebChat, type Approval } from "@mizook/chat-sync";
+import { WebChat, type Attachment, type ChatMessage } from "@mizook/chat-sync";
 import { Cloudflare } from "@yielded/sync-platform-cloudflare";
 import { Context, Effect, Layer, Predicate, Schedule } from "effect";
-import { chunk } from "../chunk.ts";
 import { StateError } from "../errors.ts";
 import type { Env } from "../env.ts";
 import { INTERNAL_PRINCIPAL } from "./web-chat-source.ts";
 
 const threadIdOf = (place: string): string => place.replace(/^web:/, "");
-
-// One append commits its text three times (command, event, result) beside the
-// whole source state, and the source refuses a commit over 600 KB, counted as
-// 3 bytes per JSON character. Escaping can double a code-heavy text, so a
-// longer reply goes in several messages. See TRANSCRIPT_BUDGET.
-const WEB_MESSAGE_MAX_CHARS = 10_000;
 
 // A getter, because the client spreads the identity on every request. A fixed
 // `Date.now() + …` would expire an hour after the isolate loaded this module.
@@ -24,18 +17,19 @@ const internalIdentity = {
   },
 };
 
-/** The agent's write path into the web chat source. */
+/** The agent's write path into the web chat source, which keeps only the thread list. */
 export class WebChatClient extends Context.Service<
   WebChatClient,
   {
-    appendAgent(place: string, text: string): Effect.Effect<void, StateError>;
-    setLive(place: string, text: string): Effect.Effect<void, StateError>;
-    setStatus(
+    /** The newest message in a thread: its preview, and the name of a new thread. */
+    touch(
       place: string,
-      running: boolean,
-      approvals: ReadonlyArray<Approval>,
+      text: string,
+      attachments?: ReadonlyArray<Attachment>,
     ): Effect.Effect<void, StateError>;
     autoTitle(place: string, title: string, from: string): Effect.Effect<void, StateError>;
+    /** The thread's transcript from before agents kept their own, once. */
+    takeLegacy(place: string): Effect.Effect<ReadonlyArray<ChatMessage>, StateError>;
   }
 >()("mizook/WebChatClient") {
   static readonly layer = (env: Env) =>
@@ -61,37 +55,26 @@ export class WebChatClient extends Context.Service<
               Effect.flatMap((outcome) =>
                 Predicate.isTagged(outcome, "Rejected")
                   ? Effect.fail(new StateError({ operation, cause: outcome.error.reason }))
-                  : Effect.void,
+                  : Effect.succeed(outcome.result),
               ),
             );
         return WebChatClient.of({
-          appendAgent: (place, text) =>
-            Effect.forEach(
-              chunk(text, WEB_MESSAGE_MAX_CHARS),
-              (part) =>
-                execute("append a web message", WebChat.actions.appendAgent, {
-                  threadId: threadIdOf(place),
-                  text: part,
-                }),
-              { discard: true },
-            ),
-          setLive: (place, text) =>
-            execute("publish the live web reply", WebChat.actions.setLive, {
+          touch: (place, text, attachments) =>
+            execute("touch a web thread", WebChat.actions.touch, {
               threadId: threadIdOf(place),
               text,
-            }),
-          setStatus: (place, running, approvals) =>
-            execute("publish the web turn status", WebChat.actions.setStatus, {
-              threadId: threadIdOf(place),
-              running,
-              approvals,
-            }),
+              ...(attachments !== undefined && attachments.length > 0 && { attachments }),
+            }).pipe(Effect.asVoid),
           autoTitle: (place, title, from) =>
             execute("name a web thread", WebChat.actions.autoTitle, {
               threadId: threadIdOf(place),
               title,
               from,
-            }),
+            }).pipe(Effect.asVoid),
+          takeLegacy: (place) =>
+            execute("take a legacy web transcript", WebChat.actions.takeLegacy, {
+              threadId: threadIdOf(place),
+            }).pipe(Effect.map((result) => result.messages)),
         });
       }),
     );

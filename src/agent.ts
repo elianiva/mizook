@@ -8,7 +8,11 @@ import type {
 import { clipToolOutput, Memory, type StoreError } from "@mizook/memory";
 import { Context, DateTime, Effect, Layer } from "effect";
 import { Settings } from "./config.ts";
+import type { Activity, ChatMessage, TurnOutcome, TurnView } from "@mizook/chat-sync";
 import { WebChatClient } from "./chat/web-chat-client.ts";
+import { WebLive } from "./chat/web-live.ts";
+import { WebThreads } from "./chat/threads.ts";
+import { retryOf, timeThoughts, turnParts } from "./chat/turn-view.ts";
 import { Durable } from "./durable.ts";
 import { DurableError, type StateError } from "./errors.ts";
 import { formatDate } from "./format.ts";
@@ -69,7 +73,18 @@ const threadText = (lines: ReadonlyArray<ThreadLine>): string => {
 };
 
 const WEB_THREAD_NOTE =
-  "This is a web thread. The <thread> above is everything said here; your memory of the rest of the chat is not shown. Search it with tools.memory.search only when the user refers to something outside this thread. You have no send_to_user here: write your answer as Markdown text, which the user sees as you write it. Your thinking and the programs you run stay hidden.";
+  "This is a web thread. The <thread> above is everything said here; your memory of the rest of the chat is not shown. Search it with tools.memory.search only when the user refers to something outside this thread. You have no send_to_user here: write your answer as Markdown text, which the user sees as you write it. The user watches your thinking and a one-line name of each program you run while the turn lasts.";
+
+const HARD_WORK =
+  /```|\[attached |\b(plan|debug|compare|analy[sz]e|design|research|prove|calculate|review|refactor|step by step|think (it )?through|trade-?offs?)\b/i;
+const LONG_MESSAGE_CHARS = 400;
+
+/**
+ * How hard the model thinks before it answers. Chat gets a quick first token;
+ * a long or demanding message, or one with images, gets room to reason.
+ */
+export const thinkingFor = (text: string): "low" | "high" =>
+  text.length > LONG_MESSAGE_CHARS || HARD_WORK.test(text) ? "high" : "low";
 
 const LIVE_WINDOW_ENTRIES = 500;
 
@@ -136,6 +151,8 @@ export class Agent extends Context.Service<
       const skills = yield* Skills;
       const intents = yield* Intents;
       const webChat = yield* WebChatClient;
+      const webLive = yield* WebLive;
+      const webThreads = yield* WebThreads;
       const { main, summary } = yield* Models;
       const { harness, context, turnInputs } = durable;
       const services = yield* Effect.context<never>();
@@ -181,51 +198,52 @@ export class Agent extends Context.Service<
         });
 
       /**
-       * Shows a web reply as it is written: each commit of the conversation that
-       * changes its text is published, one at a time and in order. A commit that
-       * lands while one is in flight replaces any still waiting, and the turn's
-       * final message replaces them all.
+       * Shows a web turn as it happens: each commit of the conversation becomes
+       * the turn's parts, and the hub sends sockets only what changed. Thoughts
+       * are timed here, as they stop growing. `latest` is the newest view.
        */
-      const streamToWeb = (place: string, conversation: Conversation) =>
-        call("watch", () =>
-          conversation.watch(context, { min: LIVE_WINDOW_ENTRIES, max: 2 * LIVE_WINDOW_ENTRIES }),
-        ).pipe(
-          Effect.map((watch) => {
-            let sent = "";
-            let pending: string | undefined;
-            let inFlight: Promise<void> | undefined;
-            const publish = async () => {
-              while (pending !== undefined) {
-                const text = pending;
-                pending = undefined;
-                sent = text;
-                await run(
-                  webChat
-                    .setLive(place, text)
-                    .pipe(Effect.tapError((error) => Effect.logWarning("live web reply", error))),
-                ).catch(() => undefined);
-              }
-              inFlight = undefined;
-            };
-            watch.start(async (call) => {
-              if (call.kind !== "value") return;
-              const text = replyText(
-                call.value.entries,
-                call.value.docs["pi.live"] as unknown as LiveState | undefined,
-              );
-              if (text === (pending ?? sent)) return;
-              pending = text;
-              inFlight ??= publish();
-            });
-            return {
-              stop: call("stop watching", async () => {
-                pending = undefined;
-                await watch.stop();
-                await inFlight;
-              }),
-            };
-          }),
+      const streamToWeb = (place: string, conversation: Conversation, turnId: string) =>
+        Effect.gen(function* () {
+          const started = new Map<number, number>();
+          const timed = new Map<number, number>();
+          const startedAt = Date.now();
+          let latest: TurnView = { id: turnId, startedAt, parts: [] };
+          yield* webLive.startTurn(place, latest);
+          const watch = yield* call("watch", () =>
+            conversation.watch(context, { min: LIVE_WINDOW_ENTRIES, max: 2 * LIVE_WINDOW_ENTRIES }),
+          );
+          watch.start(async (change) => {
+            if (change.kind !== "value") return;
+            const live = change.value.docs["pi.live"] as unknown as LiveState | undefined;
+            const parts = timeThoughts(
+              turnParts(change.value.entries, live),
+              started,
+              timed,
+              Date.now(),
+            );
+            const retry = retryOf(live);
+            latest = { id: turnId, startedAt, parts, ...(retry !== undefined && { retry }) };
+            await run(webLive.updateTurn(place, latest));
+          });
+          return {
+            latest: () => latest,
+            /** Stops watching and closes every thought still open. */
+            stop: call("stop watching", () => watch.stop()).pipe(
+              Effect.map(() => timeThoughts(latest.parts, started, timed, Date.now())),
+            ),
+          };
+        });
+
+      const activityOf = (parts: TurnView["parts"]): Activity => {
+        const thoughtMs = parts.reduce(
+          (sum, part) => sum + (part._tag === "Thinking" ? (part.ms ?? 0) : 0),
+          0,
         );
+        return {
+          steps: parts.flatMap((part) => (part._tag === "Step" ? [part.label] : [])),
+          ...(thoughtMs > 0 && { thoughtMs }),
+        };
+      };
 
       const logTranscript = Effect.fnUntraced(function* (
         place: string,
@@ -300,12 +318,13 @@ export class Agent extends Context.Service<
         const matchesIntents = (incoming.source ?? "user") === "user";
         const woke = matchesIntents ? yield* intents.match(incoming.text, yield* nowDate) : [];
         const isolated = isWebThread(incoming.chatId);
+        // What changes each turn goes last, so the provider caches the stable prefix.
         const turnContext = [
-          `Now: ${yield* now}`,
           profileText(yield* profileStore.profile),
           skillCatalogue(yield* skills.index, yield* globalSkillsOrNone),
-          intentText(woke),
           isolated ? WEB_THREAD_NOTE : "",
+          intentText(woke),
+          `Now: ${yield* now}`,
         ]
           .filter((part) => part !== "")
           .join("\n\n");
@@ -324,7 +343,7 @@ export class Agent extends Context.Service<
               ownership: { kind: "ownerless" },
               agent: {
                 model: { provider: main.provider, modelId: main.id },
-                thinkingLevel: "medium",
+                thinkingLevel: thinkingFor(incoming.text),
                 ...(isolated && { modelTools: durable.webModelTools }),
               },
             },
@@ -374,7 +393,10 @@ export class Agent extends Context.Service<
           });
         }
 
-        const live = isWebThread(chatId) ? yield* streamToWeb(chatId, conversation) : undefined;
+        const turnId = String(first.conversationId);
+        const live = isWebThread(chatId)
+          ? yield* streamToWeb(chatId, conversation, turnId)
+          : undefined;
 
         let waited = 0;
         let last:
@@ -391,7 +413,7 @@ export class Agent extends Context.Service<
           waited = ids.length;
         }
 
-        if (live !== undefined) yield* live.stop;
+        const shown = live === undefined ? undefined : yield* live.stop;
 
         const entries = yield* allEntriesOf(conversation);
         const turn = (yield* state.turn(chatId)) ?? first;
@@ -404,19 +426,38 @@ export class Agent extends Context.Service<
           fallbackReply = `I couldn't answer that (${last?.reason ?? "no answer"}).`;
         }
 
+        const outcome: TurnOutcome =
+          last?.status === "done" ? "done" : last?.reason === "aborted" ? "stopped" : "failed";
+        let message: ChatMessage | undefined;
         if (!turn.logged) {
           yield* logTranscript(chatId, entries);
-          if (live !== undefined) {
+          if (shown !== undefined) {
             // The web showed the reply as it was written, so its one message is that text.
-            const reply = replyText(entries);
-            const text =
-              last?.status === "done"
-                ? reply
-                : [reply, fallbackReply].filter((part) => part !== "").join("\n\n");
-            yield* text === "" ? webChat.setLive(chatId, "") : webChat.appendAgent(chatId, text);
+            const text = replyText(entries);
+            const error =
+              outcome === "done"
+                ? undefined
+                : outcome === "stopped"
+                  ? "Stopped."
+                  : `I couldn't finish that (${last?.reason ?? "no answer"}).`;
+            if (text !== "" || error !== undefined)
+              message = yield* webThreads.append(chatId, {
+                role: "agent",
+                text,
+                at: Date.now(),
+                turnId,
+                activity: activityOf(shown),
+                ...(error !== undefined && { error }),
+              });
+            if (text !== "")
+              yield* webChat.touch(chatId, text).pipe(
+                Effect.tapError((error) => Effect.logWarning("web thread preview", error)),
+                Effect.ignore,
+              );
           }
           yield* state.putTurn({ ...turn, logged: true });
         }
+        if (shown !== undefined) yield* webLive.endTurn(chatId, turnId, outcome, message);
         turnInputs.delete(conversation.id);
         durable.turnImages.delete(conversation.id);
         yield* state.deleteTurn(chatId);

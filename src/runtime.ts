@@ -35,6 +35,8 @@ import { Blobs } from "./blobs.ts";
 import { Web } from "./search.ts";
 import { WebThreads } from "./chat/threads.ts";
 import { WebChatClient } from "./chat/web-chat-client.ts";
+import { WebLive, WebSockets, type SocketsOf } from "./chat/web-live.ts";
+import { WebThread } from "./chat/web-thread.ts";
 import { Skills } from "./skills.ts";
 import { Sql, type SqlDriver } from "./sql.ts";
 import { SummarizerLive } from "./summarizer.ts";
@@ -49,6 +51,8 @@ export interface Capabilities {
   readonly profile: ProfileStore["Service"];
   readonly globalSkills: GlobalSkills["Service"];
   readonly automations: AutomationsClient["Service"];
+  /** The browser sockets open on one web thread. */
+  readonly webSockets: SocketsOf;
 }
 
 export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capabilities) => {
@@ -113,7 +117,7 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
     Layer.succeed(AutomationsClient, host.automations),
   );
 
-  const app = Bot.layer.pipe(
+  const core = Bot.layer.pipe(
     Layer.provideMerge(Commands.layer),
     Layer.provideMerge(Agent.layer),
     Layer.provideMerge(Durable.layer(sharedDatabase)),
@@ -123,7 +127,13 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
     Layer.provideMerge(Approvals.layer),
     Layer.provideMerge(Backup.layer),
     Layer.provideMerge(hostLayer),
-    Layer.provideMerge(Layer.merge(WebChatClient.layer(env), WebThreads.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        WebChatClient.layer(env),
+        WebThreads.layer,
+        WebLive.layer.pipe(Layer.provide(Layer.succeed(WebSockets, host.webSockets))),
+      ),
+    ),
     Layer.provideMerge(Artifacts.layer),
     Layer.provideMerge(
       Layer.merge(
@@ -140,7 +150,7 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
     Layer.provideMerge(memory),
     Layer.provideMerge(usage),
   );
-  return ManagedRuntime.make(app);
+  return ManagedRuntime.make(WebThread.layer.pipe(Layer.provideMerge(core)));
 };
 
 export type AppRuntime = ReturnType<typeof makeRuntime>;

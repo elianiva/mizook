@@ -27,12 +27,19 @@ import {
 } from "@mizook/ui";
 import {
   Attachment,
+  ClientFrame,
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
+  ServerFrame,
   WebChat,
+  applyFrame,
+  emptyThreadLive,
+  isBusy,
+  sendLocally,
   type Bootstrap,
   type ChatState,
-  type ThreadState,
+  type ThreadLive,
+  type ThreadSummary,
 } from "@mizook/chat-sync";
 import { swipeDrawer } from "@mizook/ui/swipe";
 import { Confirmation, arm, isArmed } from "@mizook/ui/confirmation";
@@ -41,8 +48,7 @@ import { ChatSync } from "./sync.ts";
 import { kit } from "./kit.ts";
 import { Message } from "./message.ts";
 import { Model, PendingImage } from "./model.ts";
-import { imageUrl } from "./format.ts";
-import { TurnEvent, acceptsTurn, stepTurn, turnOf } from "./turn-machine.ts";
+import { liveThread, sendFrame } from "./live.ts";
 import { AppRoute, routeHref, routeThread, urlToAppRoute } from "./route.ts";
 
 export const Flags = Schema.Struct({ anchorId: Schema.String });
@@ -71,83 +77,25 @@ const describe = (error: unknown): string => {
   return "Something went wrong on my side.";
 };
 
-// Longer than the sync client's 20 s operation timeout (sync.ts), so a slow but
-// healthy send still answers in time. Past it the server is likely unreachable:
-// the composer stops waiting and the sync client keeps the send to deliver later.
-const SEND_WAIT = Duration.seconds(25);
-
-const sendFailed = (
-  error: unknown,
-  send: {
-    readonly threadId: string;
-    readonly requestId: string;
-    readonly text: string;
-    readonly attachments?: ReadonlyArray<Attachment> | undefined;
-  },
-) =>
-  Message.FailedSend({
-    reason: describe(error),
-    text: send.text,
-    threadId: send.threadId,
-    requestId: send.requestId,
-    ...(send.attachments !== undefined && { attachments: send.attachments }),
-  });
-
-const SendMessage = Command.define("SendMessage", {
-  args: {
-    threadId: Schema.String,
-    text: Schema.String,
-    requestId: Schema.String,
-    attachments: Schema.optionalKey(Schema.Array(Attachment)),
-    agent: Schema.optionalKey(Schema.String),
-  },
-  messages: [Message.SentMessage, Message.FailedSend, Message.SendQueued],
-  execute: (send) =>
-    Effect.gen(function* () {
-      const { threadId, text, requestId, attachments, agent } = send;
-      const sync = yield* ChatSync;
-      if (agent !== undefined) yield* sync.submit(WebChat.actions.create, { id: threadId, agent });
-      const command = yield* sync.submit(WebChat.actions.send, {
-        threadId,
-        text,
-        requestId,
-        ...(attachments !== undefined && { attachments }),
-      });
-      return yield* command.awaitResult.pipe(
-        Effect.as(Message.SentMessage({ threadId, requestId })),
-        Effect.timeoutOrElse({
-          duration: SEND_WAIT,
-          orElse: () =>
-            Effect.succeed(
-              Message.SendQueued({
-                threadId,
-                requestId,
-                commandId: command.id,
-                text,
-                ...(attachments !== undefined && { attachments }),
-              }),
-            ),
-        }),
-      );
-    }).pipe(Effect.catch((error) => Effect.succeed(sendFailed(error, send)))),
+/** One frame on the open thread's socket. A send that cannot go waits in the outbox. */
+const SendFrame = Command.define("SendFrame", {
+  args: { threadId: Schema.String, frame: ClientFrame },
+  messages: [Message.SentFrame],
+  execute: ({ threadId, frame }) => sendFrame(threadId, frame).pipe(Effect.as(Message.SentFrame())),
 });
 
-/** The result of a send the composer stopped waiting on, whenever it comes. */
-const AwaitSend = Command.define("AwaitSend", {
-  args: {
-    commandId: Schema.String,
-    threadId: Schema.String,
-    requestId: Schema.String,
-    text: Schema.String,
-    attachments: Schema.optionalKey(Schema.Array(Attachment)),
-  },
-  messages: [Message.SentMessage, Message.FailedSend],
-  execute: (send) =>
+const CreateThread = Command.define("CreateThread", {
+  args: { id: Schema.String, agent: Schema.String },
+  messages: [Message.Created, Message.FailedCreate],
+  execute: ({ id, agent }) =>
     Effect.gen(function* () {
       const sync = yield* ChatSync;
-      yield* sync.awaitSend(send.commandId);
-      return Message.SentMessage({ threadId: send.threadId, requestId: send.requestId });
-    }).pipe(Effect.catch((error) => Effect.succeed(sendFailed(error, send)))),
+      const command = yield* sync.submit(WebChat.actions.create, { id, agent });
+      yield* command.awaitResult;
+      return Message.Created();
+    }).pipe(
+      Effect.catch((error) => Effect.succeed(Message.FailedCreate({ reason: describe(error) }))),
+    ),
 });
 
 const IMAGE_TYPE = /^image\/(?:png|jpe?g|webp|gif|avif)$/;
@@ -181,44 +129,6 @@ const UploadImage = Command.define("UploadImage", {
     ),
 });
 
-const StopThread = Command.define("StopThread", {
-  args: { threadId: Schema.String },
-  messages: [Message.Stopped, Message.FailedStop],
-  execute: ({ threadId }) =>
-    Effect.gen(function* () {
-      const sync = yield* ChatSync;
-      const command = yield* sync.submit(WebChat.actions.stop, { threadId });
-      const result = yield* command.awaitResult;
-      return Message.Stopped({ threadId, ok: result.ok });
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.succeed(Message.FailedStop({ threadId, reason: describe(error) })),
-      ),
-    ),
-});
-
-const Approve = Command.define("Approve", {
-  args: {
-    threadId: Schema.String,
-    approvalId: Schema.Finite,
-    action: Schema.Literals(["approve", "always", "deny"]),
-  },
-  messages: [Message.Approved, Message.FailedApprove],
-  execute: ({ threadId, approvalId, action }) =>
-    Effect.gen(function* () {
-      const sync = yield* ChatSync;
-      const command = yield* sync.submit(WebChat.actions.approve, {
-        threadId,
-        approvalId,
-        action,
-      });
-      const result = yield* command.awaitResult;
-      return Message.Approved({ ok: result.ok });
-    }).pipe(
-      Effect.catch((error) => Effect.succeed(Message.FailedApprove({ reason: describe(error) }))),
-    ),
-});
-
 const RenameThread = Command.define("RenameThread", {
   args: { threadId: Schema.String, title: Schema.String },
   messages: [Message.Renamed, Message.FailedRename],
@@ -244,24 +154,6 @@ const ArchiveThread = Command.define("ArchiveThread", {
       return Message.Archived({ id });
     }).pipe(
       Effect.catch((error) => Effect.succeed(Message.FailedArchive({ reason: describe(error) }))),
-    ),
-});
-
-/** `load` asks for the whole transcript: the source keeps only the threads used last. */
-const RefreshThread = Command.define("RefreshThread", {
-  args: { threadId: Schema.String, load: Schema.optionalKey(Schema.Boolean) },
-  messages: [Message.Refreshed, Message.FailedRefresh],
-  execute: ({ threadId, load }) =>
-    Effect.gen(function* () {
-      const sync = yield* ChatSync;
-      const command = yield* sync.submit(WebChat.actions.refresh, {
-        threadId,
-        ...(load !== undefined && { load }),
-      });
-      yield* command.awaitResult;
-      return Message.Refreshed();
-    }).pipe(
-      Effect.catch((error) => Effect.succeed(Message.FailedRefresh({ reason: describe(error) }))),
     ),
 });
 
@@ -499,48 +391,41 @@ const bootstrapOf = (chat: ChatState): Bootstrap => ({
   defaultAgent: chat.defaultAgent,
 });
 
-const threadStateOf = (chat: ChatState, threadId: string): Option.Option<ThreadState> => {
-  const thread = chat.threads.find((candidate) => candidate.id === threadId);
-  if (thread === undefined) return Option.none();
-  const transcript = chat.transcripts[threadId] ?? {
-    messages: [],
-    running: false,
-    approvals: [],
-  };
-  return Option.some({
-    thread,
-    messages: transcript.messages,
-    running: transcript.running,
-    approvals: transcript.approvals,
-    ...(transcript.streaming !== undefined && { streaming: transcript.streaming }),
+export const activeSummary = (model: Model): Option.Option<ThreadSummary> =>
+  Option.flatMap(activeThread(model), (threadId) =>
+    Option.flatMap(model.chat, (chat) =>
+      Option.fromNullishOr(chat.threads.find((thread) => thread.id === threadId)),
+    ),
+  );
+
+/**
+ * Points `live` at the open thread. A thread keeps its live state while it
+ * stays open; another starts empty and fills from its agent's snapshot.
+ */
+const ensureLive = (model: Model): Model => {
+  const active = activeThread(model);
+  if (Option.isNone(active)) return { ...model, live: Option.none(), liveAgent: "" };
+  const threadId = active.value;
+  const same = Option.exists(model.live, (live) => live.threadId === threadId);
+  const agent = Option.match(activeSummary(model), {
+    onNone: () => (same ? model.liveAgent : ""),
+    onSome: (thread) => thread.agent.slug,
   });
+  if (same && agent === model.liveAgent) return model;
+  return {
+    ...model,
+    live: same ? model.live : agent === "" ? Option.none() : Option.some(emptyThreadLive(threadId)),
+    liveAgent: agent,
+    connected: same ? model.connected : false,
+  };
 };
 
-const threadDataFor = (
-  model: Model,
-  chat: Option.Option<ChatState>,
-): AsyncData.AsyncData<ThreadState, string> =>
-  Option.match(activeThread(model), {
-    onNone: () => AsyncData.Idle(),
-    onSome: (threadId) =>
-      Option.match(chat, {
-        onNone: () => model.thread,
-        onSome: (state) =>
-          Option.match(threadStateOf(state, threadId), {
-            onNone: () => AsyncData.Failure({ error: "That chat is gone." }),
-            onSome: (data) => AsyncData.Success({ data }),
-          }),
-      }),
-  });
+const withLive = (model: Model, live: ThreadLive): Model => ({ ...model, live: Option.some(live) });
 
-const applyBootstrap = (
-  model: Model,
-  data: Bootstrap,
-  thread: AsyncData.AsyncData<ThreadState, string>,
-) => {
-  const current = Option.match(AsyncData.getData(thread), {
+const applyBootstrap = (model: Model, data: Bootstrap) => {
+  const current = Option.match(activeSummary(model), {
     onNone: () => model.ui.agent.value,
-    onSome: (state) => state.thread.agent.slug,
+    onSome: (thread) => thread.agent.slug,
   });
   const wanted = current === "" ? data.defaultAgent.slug : current;
   const value = data.agents.some((agent) => agent.slug === wanted)
@@ -561,20 +446,17 @@ const applyBootstrap = (
   };
 };
 
-const loadThread = (route: AppRoute) =>
-  Option.match(routeThread(route), {
-    onNone: () => [],
-    onSome: (threadId) => [RefreshThread({ threadId, load: true })],
-  });
-
 export const init = (flags: Flags, url: Url) => {
   const route = urlToAppRoute(url);
   const model = Model.make({
     anchorId: flags.anchorId,
     route,
     bootstrap: AsyncData.Idle(),
-    thread: AsyncData.Idle(),
     chat: Option.none(),
+    live: Option.none(),
+    liveAgent: "",
+    connected: false,
+    now: Date.now(),
     ui: {
       composer: Textarea.init({ key: "composer" }),
       agent: Select.init({ key: "agent", items: [], value: "" }),
@@ -582,7 +464,6 @@ export const init = (flags: Flags, url: Url) => {
       rename: Dialog.init({ key: "rename", described: false }),
       renameInput: Input.init({ key: "rename-input" }),
     },
-    turns: {},
     attachments: [],
     dragging: false,
     notice: Option.none(),
@@ -596,15 +477,10 @@ export const init = (flags: Flags, url: Url) => {
     copied: Option.none(),
     toast: Option.none(),
   });
-  return { model, commands: [FocusComposer({ always: false }), ...loadThread(route)] };
+  return { model, commands: [FocusComposer({ always: false })] };
 };
 
 type UpdateReturn = Update.Return<Model, Message, UiRegistry | ChatSync>;
-
-const isSending = (model: Model, threadId: string, requestId: string): boolean => {
-  const turn = turnOf(model.turns, threadId);
-  return turn._tag === "Sending" && turn.requestId === requestId;
-};
 
 const withNotice = (model: Model, notice: string): Model => ({
   ...model,
@@ -627,7 +503,7 @@ const archivedNow = (model: Model, id: string) => {
     {
       ...model,
       route: wasActive ? route : model.route,
-      thread: wasActive ? AsyncData.Idle() : model.thread,
+      live: wasActive ? Option.none() : model.live,
       armedArchive: Confirmation.Resting(),
       notice: Option.none(),
     },
@@ -660,20 +536,15 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     ChangedUrl: ({ url }) => {
       const route = urlToAppRoute(url);
       if (Equal.equals(model.route, route)) return { model };
-      const thread = threadDataFor(model, model.chat);
-      const next: Model = {
+      const next: Model = ensureLive({
         ...model,
         route,
-        thread,
         notice: Option.none(),
         atBottom: true,
         armedArchive: Confirmation.Resting(),
-      };
+      });
       const drawer = setDrawer(next, false);
-      return {
-        model: { ...next, ui: drawer.ui },
-        commands: [...drawer.commands, ...loadThread(route)],
-      };
+      return { model: { ...next, ui: drawer.ui }, commands: drawer.commands };
     },
 
     CompletedNavigation: () => ({ model }),
@@ -688,13 +559,11 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         return { model: { ...model, saved: false, syncError: view.error } };
       }
       const chat = view.state.value;
-      const bootstrap = bootstrapOf(chat);
-      const thread = threadDataFor(model, view.state);
-      const applied = applyBootstrap({ ...model, chat: view.state, thread }, bootstrap, thread);
+      const withChat = ensureLive({ ...model, chat: view.state });
+      const applied = applyBootstrap(withChat, bootstrapOf(chat));
       return {
         model: {
           ...applied.model,
-          thread,
           chat: view.state,
           saved: view.saved,
           syncError: view.error,
@@ -703,16 +572,6 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       };
     },
 
-    RefreshTick: () => {
-      const active = activeThread(model);
-      const running = Option.match(AsyncData.getData(model.thread), {
-        onNone: () => false,
-        onSome: (state) => state.running,
-      });
-      return Option.isSome(active) && running
-        ? { model, commands: [RefreshThread({ threadId: active.value })] }
-        : { model };
-    },
     Refreshed: () => ({ model }),
     FailedRefresh: () => ({ model }),
     Recovered: () => ({ model: { ...model, notice: Option.none() } }),
@@ -762,89 +621,54 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       commands: [Recover(), RefreshAll()],
     }),
 
-    SentMessage: ({ threadId, requestId }) => {
-      const waited =
-        Option.contains(activeThread(model), threadId) && isSending(model, threadId, requestId);
-      const turns = stepTurn(model.turns, threadId, TurnEvent.Settled({ requestId }));
-      // A send that lands after the composer stopped waiting leaves the caret alone.
-      if (!waited) return { model: { ...model, turns } };
-      // The composer was cleared on press; a draft typed since must survive.
-      return {
-        model: { ...model, turns, notice: Option.none() },
-        commands: [ScrollToBottom(), settleComposer(model)],
-      };
-    },
-    SendQueued: ({ threadId, requestId, commandId, text, attachments }) => ({
-      model: withNotice(
-        { ...model, turns: stepTurn(model.turns, threadId, TurnEvent.Settled({ requestId })) },
-        "Still sending. It goes out when the connection is back.",
-      ),
-      commands: [
-        AwaitSend({
-          commandId,
-          threadId,
-          requestId,
-          text,
-          ...(attachments !== undefined && { attachments }),
+    LiveOpened: ({ threadId }) =>
+      Option.exists(model.live, (live) => live.threadId === threadId)
+        ? { model: { ...model, connected: true } }
+        : { model },
+    LiveClosed: ({ threadId }) =>
+      Option.exists(model.live, (live) => live.threadId === threadId)
+        ? { model: { ...model, connected: false } }
+        : { model },
+    LiveFrame: ({ threadId, frame }) => {
+      if (!Option.exists(model.live, (live) => live.threadId === threadId)) return { model };
+      const current = Option.getOrThrow(model.live);
+      const { live, resync } = applyFrame(current, frame);
+      const next = withLive(model, live);
+      if (resync)
+        return {
+          model: next,
+          commands: [SendFrame({ threadId, frame: ClientFrame.cases.Resync.make({}) })],
+        };
+      return ServerFrame.match(frame, {
+        // Sends the agent had not taken when the socket dropped go again; it drops repeats.
+        Snapshot: () => ({
+          model: next,
+          commands: live.outbox.map((outgoing) =>
+            SendFrame({
+              threadId,
+              frame: ClientFrame.cases.Send.make({
+                requestId: outgoing.requestId,
+                text: outgoing.text,
+                ...(outgoing.attachments !== undefined && { attachments: outgoing.attachments }),
+              }),
+            }),
+          ),
         }),
-      ],
-    }),
-    FailedSend: ({ reason, text, threadId, requestId, attachments }) => {
-      const turns = stepTurn(model.turns, threadId, TurnEvent.Settled({ requestId }));
-      const next: Model = { ...model, turns, notice: Option.some(reason) };
-      if (!Option.contains(activeThread(model), threadId)) return { model: next };
-      // Put the unsent draft back, unless the user has moved on or started
-      // something new.
-      const draft =
-        model.ui.composer.value.trim() === ""
-          ? uiChange(next, "textarea", "composer", { value: text })
-          : { ui: next.ui, commands: [] };
-      const restored: ReadonlyArray<PendingImage> =
-        attachments !== undefined && model.attachments.length === 0
-          ? attachments.map((attachment) => ({
-              id: crypto.randomUUID(),
-              name: attachment.name,
-              preview: imageUrl(attachment.key),
-              file: Option.none(),
-              uploaded: Option.some(attachment),
-            }))
-          : [];
-      return {
-        model: {
-          ...next,
-          ui: draft.ui,
-          attachments: restored.length > 0 ? restored : next.attachments,
-        },
-        commands: draft.commands,
-      };
+        Rejected: ({ reason }) => ({ model: withNotice(next, reason) }),
+        Notice: ({ reason }) => ({ model: withNotice(next, reason) }),
+        Accepted: () => ({ model: next }),
+        Message: () => ({ model: next }),
+        TurnStarted: () => ({ model: { ...next, now: Date.now() } }),
+        TurnChanged: () => ({ model: next }),
+        TurnEnded: () => ({ model: next }),
+        Approvals: () => ({ model: next }),
+        Older: () => ({ model: next }),
+      });
     },
-
-    Stopped: ({ threadId, ok }) => {
-      const toast = withToast(
-        {
-          ...model,
-          turns: stepTurn(model.turns, threadId, TurnEvent.Stopped()),
-          notice: Option.none(),
-        },
-        ok ? "Stopped." : "Nothing was running.",
-      );
-      return {
-        model: toast.model,
-        commands: [...toast.commands, FocusComposer({ always: false })],
-      };
-    },
-    FailedStop: ({ threadId, reason }) => ({
-      model: {
-        ...model,
-        turns: stepTurn(model.turns, threadId, TurnEvent.Stopped()),
-        notice: Option.some(reason),
-      },
-    }),
-
-    Approved: ({ ok }) => ({
-      model: { ...model, notice: ok ? Option.none() : Option.some("That approval expired.") },
-    }),
-    FailedApprove: ({ reason }) => ({ model: withNotice(model, reason) }),
+    SentFrame: () => ({ model }),
+    Ticked: ({ now }) => ({ model: { ...model, now } }),
+    Created: () => ({ model }),
+    FailedCreate: ({ reason }) => ({ model: withNotice(model, reason) }),
 
     Renamed: () => ({ model }),
     FailedRename: ({ reason }) => ({ model: withNotice(model, reason) }),
@@ -854,15 +678,13 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 
     ClickedThread: ({ id }) => {
       const route = AppRoute.Thread({ threadId: id });
-      const thread = threadDataFor({ ...model, route }, model.chat);
-      const next: Model = {
+      const next: Model = ensureLive({
         ...model,
         route,
-        thread,
         notice: Option.none(),
         atBottom: true,
         armedArchive: Confirmation.Resting(),
-      };
+      });
       const drawer = setDrawer(next, false);
       return {
         model: { ...next, ui: drawer.ui },
@@ -871,7 +693,6 @@ export const update = (model: Model, message: Message): UpdateReturn =>
           ...drawer.commands,
           ScrollToBottom(),
           FocusComposer({ always: false }),
-          ...loadThread(route),
         ],
       };
     },
@@ -889,7 +710,8 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       const next: Model = {
         ...model,
         route,
-        thread: AsyncData.Idle(),
+        live: Option.none(),
+        liveAgent: "",
         notice: Option.none(),
         atBottom: true,
         armedArchive: Confirmation.Resting(),
@@ -924,60 +746,88 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       if (agent === "") return { model: withNotice(model, "Choose an agent first.") };
       const threadId = Option.getOrElse(active, () => crypto.randomUUID());
       const requestId = crypto.randomUUID();
-      const send = TurnEvent.Send({ requestId });
-      if (!acceptsTurn(model.turns, threadId, send)) return { model };
-      const turns = stepTurn(model.turns, threadId, send);
-      // Clear on press, not on the server's answer: the message is already on its way.
-      const cleared = clearComposer({ ...model, turns, notice: Option.none() });
-      const writing = clearAttachments({ ...model, ui: cleared.ui, turns, notice: Option.none() });
-      const sendMessage = SendMessage({
+      const attachments = ready.length > 0 ? { attachments: ready } : {};
+      const current = Option.match(model.live, {
+        onNone: () => emptyThreadLive(threadId),
+        onSome: (live) => (live.threadId === threadId ? live : emptyThreadLive(threadId)),
+      });
+      // The bubble and the answer's place show at once; the socket catches up.
+      const live = sendLocally(current, { requestId, text, at: Date.now(), ...attachments });
+      const cleared = clearComposer({ ...model, notice: Option.none() });
+      const writing = clearAttachments({
+        ...model,
+        ui: cleared.ui,
+        live: Option.some(live),
+        liveAgent: agent ?? model.liveAgent,
+        now: Date.now(),
+        atBottom: true,
+        notice: Option.none(),
+      });
+      const send = SendFrame({
         threadId,
-        text,
-        requestId,
-        ...(agent !== undefined && { agent }),
-        ...(ready.length > 0 && { attachments: ready }),
+        frame: ClientFrame.cases.Send.make({ requestId, text, ...attachments }),
       });
       if (agent === undefined)
         return {
           model: writing,
-          commands: [...cleared.commands, sendMessage, settleComposer(model)],
+          commands: [...cleared.commands, send, ScrollToBottom(), settleComposer(model)],
         };
+      // A new thread's socket opens once the route changes; its snapshot sends the outbox.
       const route = AppRoute.Thread({ threadId });
       return {
-        model: {
-          ...writing,
-          route,
-          thread: AsyncData.Idle(),
-          atBottom: true,
-          armedArchive: Confirmation.Resting(),
-        },
+        model: { ...writing, route, connected: false, armedArchive: Confirmation.Resting() },
         commands: [
           ...cleared.commands,
           NavigateInternal({ url: routeHref(route) }),
-          sendMessage,
+          CreateThread({ id: threadId, agent }),
           settleComposer(model),
         ],
       };
     },
 
-    ClickedStop: () => {
-      const active = activeThread(model);
-      const running = Option.match(AsyncData.getData(model.thread), {
-        onNone: () => false,
-        onSome: (state) => state.running,
-      });
-      if (Option.isNone(active) || !running) return { model };
-      const stop = TurnEvent.Stop();
-      if (!acceptsTurn(model.turns, active.value, stop)) return { model };
-      return {
-        model: {
-          ...model,
-          turns: stepTurn(model.turns, active.value, stop),
-          notice: Option.none(),
+    ClickedStop: () =>
+      Option.match(model.live, {
+        onNone: () => ({ model }),
+        onSome: (live) =>
+          isBusy(live)
+            ? {
+                model: { ...model, notice: Option.none() },
+                commands: [
+                  SendFrame({ threadId: live.threadId, frame: ClientFrame.cases.Stop.make({}) }),
+                ],
+              }
+            : { model },
+      }),
+
+    ClickedAgain: () =>
+      Option.match(model.live, {
+        onNone: () => ({ model }),
+        onSome: (live) => ({
+          model: withLive({ ...model, now: Date.now() }, { ...live, expecting: Date.now() }),
+          commands: [
+            SendFrame({ threadId: live.threadId, frame: ClientFrame.cases.Again.make({}) }),
+          ],
+        }),
+      }),
+
+    ClickedOlder: () =>
+      Option.match(
+        Option.flatMap(model.live, (live) =>
+          Option.map(Option.fromNullishOr(live.messages[0]), (first) => ({ live, first })),
+        ),
+        {
+          onNone: () => ({ model }),
+          onSome: ({ live, first }) => ({
+            model,
+            commands: [
+              SendFrame({
+                threadId: live.threadId,
+                frame: ClientFrame.cases.Older.make({ before: first.id }),
+              }),
+            ],
+          }),
         },
-        commands: [StopThread({ threadId: active.value })],
-      };
-    },
+      ),
 
     ClickedRetry: () => ({
       model: { ...model, notice: Option.none() },
@@ -985,10 +835,10 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     }),
 
     ClickedRename: () =>
-      Option.match(AsyncData.getData(model.thread), {
+      Option.match(activeSummary(model), {
         onNone: () => ({ model }),
-        onSome: (state) => {
-          const opened = openRename(model, state.thread.id, state.thread.title);
+        onSome: (thread) => {
+          const opened = openRename(model, thread.id, thread.title);
           return {
             model: { ...model, ui: opened.ui, renameThreadId: opened.renameThreadId },
             commands: opened.commands,
@@ -1034,14 +884,23 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       };
     },
 
-    ClickedApprove: ({ approvalId, action }) => {
-      const active = activeThread(model);
-      if (Option.isNone(active)) return { model };
-      return {
-        model: { ...model, notice: Option.none() },
-        commands: [Approve({ threadId: active.value, approvalId, action })],
-      };
-    },
+    ClickedApprove: ({ approvalId, action }) =>
+      Option.match(model.live, {
+        onNone: () => ({ model }),
+        onSome: (live) => ({
+          // The card leaves at once; the agent's next approvals frame is the truth.
+          model: withLive(
+            { ...model, notice: Option.none() },
+            { ...live, approvals: live.approvals.filter((approval) => approval.id !== approvalId) },
+          ),
+          commands: [
+            SendFrame({
+              threadId: live.threadId,
+              frame: ClientFrame.cases.Approve.make({ approvalId, action }),
+            }),
+          ],
+        }),
+      }),
 
     ClickedChoice: ({ text }) => {
       const filled = uiChange(model, "textarea", "composer", { value: text });
@@ -1154,7 +1013,42 @@ export const subscriptions = Subscription.make<Model, Message, ChatSync>()((entr
       close: () => Message.SwipedLeft(),
     }),
   ),
-  timer: Subscription.persistentEntry(
-    Stream.fromEffectSchedule(Effect.succeed(Message.RefreshTick()), Schedule.spaced("2 seconds")),
+  live: entry(
+    { threadId: Schema.String, agent: Schema.String },
+    {
+      modelToDependencies: (model) => ({
+        threadId: Option.match(model.live, { onNone: () => "", onSome: (live) => live.threadId }),
+        agent: model.liveAgent,
+      }),
+      dependenciesToStream: ({ threadId, agent }) =>
+        threadId === "" || agent === ""
+          ? Stream.empty
+          : liveThread(threadId, agent).pipe(
+              Stream.map((event) => {
+                switch (event._tag) {
+                  case "Opened":
+                    return Message.LiveOpened({ threadId });
+                  case "Closed":
+                    return Message.LiveClosed({ threadId });
+                  case "Frame":
+                    return Message.LiveFrame({ threadId, frame: event.frame });
+                }
+              }),
+            ),
+    },
+  ),
+  // A running turn counts its seconds; an idle thread needs no clock.
+  clock: entry(
+    { busy: Schema.Boolean },
+    {
+      modelToDependencies: (model) => ({ busy: Option.exists(model.live, isBusy) }),
+      dependenciesToStream: ({ busy }) =>
+        busy
+          ? Stream.fromEffectSchedule(
+              Effect.sync(() => Message.Ticked({ now: Date.now() })),
+              Schedule.spaced("1 second"),
+            )
+          : Stream.empty,
+    },
   ),
 }));

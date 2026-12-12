@@ -2,6 +2,9 @@ import * as Action from "@yielded/sync/Action";
 import * as Source from "@yielded/sync/Source";
 import { definition } from "@yielded/sync/client/Client";
 import { Schema } from "effect";
+import { Attachment, ChatMessage } from "./live.ts";
+
+export * from "./live.ts";
 
 export const Agent = Schema.Struct({
   id: Schema.String,
@@ -36,52 +39,10 @@ export const ThreadSummary = Schema.Struct({
 });
 export type ThreadSummary = typeof ThreadSummary.Type;
 
-/** A file the user sent with a message. The bytes live in R2 under `key`. */
-export const Attachment = Schema.Struct({
-  key: Schema.String,
-  name: Schema.String,
-  type: Schema.String,
-  size: Schema.Finite,
-});
-export type Attachment = typeof Attachment.Type;
-
-export const MAX_ATTACHMENTS = 4;
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-
-export const ChatMessage = Schema.Struct({
-  id: Schema.Finite,
-  role: Schema.Literals(["user", "agent"]),
-  text: Schema.String,
-  at: Schema.Finite,
-  requestId: Schema.optionalKey(Schema.String),
-  attachments: Schema.optionalKey(Schema.Array(Attachment)),
-});
-export type ChatMessage = typeof ChatMessage.Type;
-
-export const Approval = Schema.Struct({
-  id: Schema.Finite,
-  summary: Schema.String,
-  match: Schema.String,
-  created: Schema.Finite,
-});
-export type Approval = typeof Approval.Type;
-
-export const ThreadTranscript = Schema.Struct({
-  messages: Schema.Array(ChatMessage),
-  running: Schema.Boolean,
-  approvals: Schema.Array(Approval),
-  /** The reply in progress, as far as it has got. Gone once the turn's message lands. */
-  streaming: Schema.optionalKey(Schema.String),
-  /** When the user last opened the thread, so the source keeps it over older ones. */
-  viewed: Schema.optionalKey(Schema.Finite),
-});
-export type ThreadTranscript = typeof ThreadTranscript.Type;
-
 export const ChatState = Schema.Struct({
   agents: Schema.Array(Agent),
   threads: Schema.Array(ThreadSummary),
   defaultAgent: DefaultAgent,
-  transcripts: Schema.Record(Schema.String, ThreadTranscript),
 });
 export type ChatState = typeof ChatState.Type;
 
@@ -93,32 +54,9 @@ export const Bootstrap = Schema.Struct({
 });
 export type Bootstrap = typeof Bootstrap.Type;
 
-/** One open thread, as the message view renders it. */
-export const ThreadState = Schema.Struct({
-  thread: ThreadSummary,
-  messages: Schema.Array(ChatMessage),
-  running: Schema.Boolean,
-  approvals: Schema.Array(Approval),
-  streaming: Schema.optionalKey(Schema.String),
-});
-export type ThreadState = typeof ThreadState.Type;
-
 export const ChatEvent = Schema.TaggedUnion({
   Thread: { thread: ThreadSummary },
-  Message: { threadId: Schema.String, message: ChatMessage },
-  Status: { threadId: Schema.String, running: Schema.Boolean, approvals: Schema.Array(Approval) },
-  /**
-   * The reply in progress: `append` extends it, `text` replaces it, and an
-   * event with neither clears it.
-   */
-  Live: {
-    threadId: Schema.String,
-    text: Schema.optionalKey(Schema.String),
-    append: Schema.optionalKey(Schema.String),
-  },
   Agents: { agents: Schema.Array(Agent), defaultAgent: DefaultAgent },
-  /** A transcript the source loaded again from the agent. */
-  Transcript: { threadId: Schema.String, transcript: ThreadTranscript },
 });
 export type ChatEvent = typeof ChatEvent.Type;
 
@@ -128,33 +66,6 @@ export type ActionError = typeof ActionError.Type;
 const CreateThread = Action.make("create", {
   payload: Schema.Struct({ id: Schema.String, agent: Schema.optionalKey(Schema.String) }),
   success: Schema.Struct({ thread: ThreadSummary }),
-  error: ActionError,
-});
-
-const SendMessage = Action.make("send", {
-  payload: Schema.Struct({
-    threadId: Schema.String,
-    text: Schema.String,
-    requestId: Schema.String,
-    attachments: Schema.optionalKey(Schema.Array(Attachment)),
-  }),
-  success: Schema.Struct({ message: ChatMessage }),
-  error: ActionError,
-});
-
-const StopTurn = Action.make("stop", {
-  payload: Schema.Struct({ threadId: Schema.String }),
-  success: Schema.Struct({ ok: Schema.Boolean }),
-  error: ActionError,
-});
-
-const Approve = Action.make("approve", {
-  payload: Schema.Struct({
-    threadId: Schema.String,
-    approvalId: Schema.Finite,
-    action: Schema.Literals(["approve", "always", "deny"]),
-  }),
-  success: Schema.Struct({ ok: Schema.Boolean }),
   error: ActionError,
 });
 
@@ -181,66 +92,52 @@ const ArchiveThread = Action.make("archive", {
   error: ActionError,
 });
 
-/** `load` sends the thread's transcript back, as a replica that lacks it asks. */
+/** Reads the agent list again from the Hub. */
 const Refresh = Action.make("refresh", {
-  payload: Schema.Struct({
-    threadId: Schema.optionalKey(Schema.String),
-    load: Schema.optionalKey(Schema.Boolean),
-  }),
+  payload: Schema.Struct({}),
   success: Schema.Void,
   error: ActionError,
 });
 
-const AppendAgentMessage = Action.make("appendAgent", {
+/** The agent took a message in the thread: it becomes the preview, and names a new thread. */
+const TouchThread = Action.make("touch", {
   payload: Schema.Struct({
     threadId: Schema.String,
     text: Schema.String,
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
   }),
-  success: Schema.Struct({ message: ChatMessage }),
-  error: ActionError,
-});
-
-/** The reply in progress. An empty text clears it. */
-const SetLive = Action.make("setLive", {
-  payload: Schema.Struct({ threadId: Schema.String, text: Schema.String }),
   success: Schema.Void,
   error: ActionError,
 });
 
-const SetStatus = Action.make("setStatus", {
-  payload: Schema.Struct({
-    threadId: Schema.String,
-    running: Schema.Boolean,
-    approvals: Schema.Array(Approval),
-  }),
-  success: Schema.Void,
+/**
+ * Hands the agent a thread's transcript from before the agents stored their
+ * own, once; the source keeps nothing after.
+ */
+const TakeLegacyTranscript = Action.make("takeLegacy", {
+  payload: Schema.Struct({ threadId: Schema.String }),
+  success: Schema.Struct({ messages: Schema.Array(ChatMessage) }),
   error: ActionError,
 });
 
 export const WebChat = Source.make({
   kind: "web-chat",
   path: "/c/sync/web-chat",
-  schemaVersion: 1,
+  schemaVersion: 2,
   snapshot: ChatState,
   event: ChatEvent,
   actions: [
     CreateThread,
-    SendMessage,
-    StopTurn,
-    Approve,
     RenameThread,
     AutoTitleThread,
     ArchiveThread,
     Refresh,
-    AppendAgentMessage,
-    SetStatus,
-    SetLive,
+    TouchThread,
+    TakeLegacyTranscript,
   ],
 });
 
 export const WebChatSource = "main";
-
-export const emptyTranscript: ThreadTranscript = { messages: [], running: false, approvals: [] };
 
 export const previewOf = (text: string, attachments: ReadonlyArray<Attachment> = []): string => {
   const preview = text
@@ -275,118 +172,10 @@ export const withThread = (state: ChatState, thread: ThreadSummary): ChatState =
   threads: [thread, ...state.threads.filter((existing) => existing.id !== thread.id)],
 });
 
-/** A new thread, with an empty transcript. */
-export const withNewThread = (state: ChatState, thread: ThreadSummary): ChatState =>
-  withTranscript(withThread(state, thread), thread.id, emptyTranscript);
-
-/**
- * The most JSON characters of transcripts the source keeps. A commit holds the
- * whole state plus its events and receipt, and the source refuses one over
- * 200,000 characters, so this leaves room for a 10,000-character reply (three
- * copies, escaped) and the thread list. See `fitTranscripts`.
- */
-export const TRANSCRIPT_BUDGET = 80_000;
-/** One thread's share, so the thread in use always fits beside the newest one. */
-const THREAD_BUDGET = TRANSCRIPT_BUDGET / 2;
-
-const jsonLength = (value: unknown): number => JSON.stringify(value).length;
-
-/**
- * Every commit carries the whole state, and the source refuses one over its
- * size limit, so the state keeps only the newest messages of the threads used
- * last. The agent keeps every message; opening a thread loads it again.
- * Archived threads keep no transcript.
- */
-export const fitTranscripts = (state: ChatState): ChatState => {
-  const recency = (thread: ThreadSummary) =>
-    Math.max(thread.updated, state.transcripts[thread.id]?.viewed ?? 0);
-  const ranked = state.threads
-    .filter((thread) => !thread.archived && state.transcripts[thread.id] !== undefined)
-    .toSorted((a, b) => recency(b) - recency(a));
-  const transcripts: Record<string, ThreadTranscript> = {};
-  let left = TRANSCRIPT_BUDGET;
-  for (const thread of ranked) {
-    const transcript = state.transcripts[thread.id]!;
-    const room = Math.min(left, THREAD_BUDGET);
-    let used = jsonLength({ ...transcript, messages: [] });
-    let from = transcript.messages.length;
-    while (from > 0) {
-      const next = jsonLength(transcript.messages[from - 1]) + 1;
-      if (used + next > room) break;
-      used += next;
-      from -= 1;
-    }
-    // A thread with no message that fits is dropped whole, and loaded again when opened.
-    if (from > 0 && from === transcript.messages.length) continue;
-    transcripts[thread.id] =
-      from === 0 ? transcript : { ...transcript, messages: transcript.messages.slice(from) };
-    left -= used;
-  }
-  return { ...state, transcripts };
-};
-
-export const withTranscript = (
-  state: ChatState,
-  threadId: string,
-  transcript: ThreadTranscript,
-): ChatState => ({
-  ...state,
-  transcripts: { ...state.transcripts, [threadId]: transcript },
-});
-
-export const withLive = (transcript: ThreadTranscript, text: string): ThreadTranscript => {
-  const { streaming: _gone, ...rest } = transcript;
-  return text === "" ? rest : { ...rest, streaming: text };
-};
-
-/**
- * A turn's status. A turn that is not running cannot still be writing a reply,
- * so the source and every replica drop the reply in progress together.
- */
-export const withStatus = (
-  transcript: ThreadTranscript,
-  running: boolean,
-  approvals: ReadonlyArray<Approval>,
-): ThreadTranscript => {
-  const next = { ...transcript, running, approvals };
-  return running ? next : withLive(next, "");
-};
-
 export const applyEvent = (state: ChatState, event: ChatEvent): ChatState =>
   ChatEvent.match(event, {
     Thread: ({ thread }) => withThread(state, thread),
-    Message: ({ threadId, message }) => {
-      const transcript = state.transcripts[threadId] ?? emptyTranscript;
-      if (transcript.messages.some((existing) => existing.id === message.id)) return state;
-      // The server's copy of a sent message replaces the local one in its own
-      // place, so the bubble keeps its identity and does not enter again.
-      const settled =
-        message.requestId === undefined
-          ? undefined
-          : transcript.messages.find((existing) => existing.requestId === message.requestId);
-      if (settled !== undefined) {
-        const messages = transcript.messages.map((existing) =>
-          existing === settled ? message : existing,
-        );
-        return withTranscript(state, threadId, { ...transcript, messages });
-      }
-      // An agent's message is the turn's result, so the live view of it is done.
-      const next = { ...transcript, messages: [...transcript.messages, message] };
-      return withTranscript(state, threadId, message.role === "agent" ? withLive(next, "") : next);
-    },
-    Live: ({ threadId, text, append }) => {
-      const transcript = state.transcripts[threadId] ?? emptyTranscript;
-      const next = append === undefined ? (text ?? "") : (transcript.streaming ?? "") + append;
-      return withTranscript(state, threadId, withLive(transcript, next));
-    },
-    Status: ({ threadId, running, approvals }) =>
-      withTranscript(
-        state,
-        threadId,
-        withStatus(state.transcripts[threadId] ?? emptyTranscript, running, approvals),
-      ),
     Agents: ({ agents, defaultAgent }) => ({ ...state, agents, defaultAgent }),
-    Transcript: ({ threadId, transcript }) => withTranscript(state, threadId, transcript),
   });
 
 const optimistic = {
@@ -398,7 +187,7 @@ const optimistic = {
       state.agents[0];
     if (agent === undefined) return state;
     const at = Date.now();
-    return withNewThread(state, {
+    return withThread(state, {
       id: payload.id,
       title: "New chat",
       preview: "",
@@ -408,70 +197,9 @@ const optimistic = {
       archived: false,
     });
   },
-  send: (
-    state: ChatState,
-    payload: {
-      readonly threadId: string;
-      readonly text: string;
-      readonly requestId: string;
-      readonly attachments?: ReadonlyArray<Attachment>;
-    },
-  ) => {
-    const thread = state.threads.find((candidate) => candidate.id === payload.threadId);
-    if (thread === undefined) return state;
-    const transcript = state.transcripts[thread.id] ?? emptyTranscript;
-    const at = Date.now();
-    const attachments = payload.attachments ?? [];
-    const message: ChatMessage = {
-      id: -at,
-      role: "user",
-      text: payload.text,
-      at,
-      requestId: payload.requestId,
-      ...(attachments.length > 0 && { attachments }),
-    };
-    const updated = asThread(thread, {
-      title: titleOf(thread, payload.text, attachments),
-      preview: previewOf(payload.text, attachments),
-      updated: at,
-    });
-    return withTranscript(withThread(state, updated), thread.id, {
-      ...transcript,
-      messages: [...transcript.messages, message],
-      running: true,
-    });
-  },
-  stop: (state: ChatState, payload: { readonly threadId: string }) => {
-    const transcript = state.transcripts[payload.threadId];
-    if (transcript === undefined || !transcript.running) return state;
-    return withTranscript(
-      state,
-      payload.threadId,
-      withStatus(transcript, false, transcript.approvals),
-    );
-  },
-  approve: (
-    state: ChatState,
-    payload: { readonly threadId: string; readonly approvalId: number },
-  ) => {
-    const transcript = state.transcripts[payload.threadId];
-    if (transcript === undefined) return state;
-    return withTranscript(state, payload.threadId, {
-      ...transcript,
-      approvals: transcript.approvals.filter((approval) => approval.id !== payload.approvalId),
-    });
-  },
   rename: (state: ChatState, payload: { readonly threadId: string; readonly title: string }) => {
     const thread = state.threads.find((candidate) => candidate.id === payload.threadId);
     if (thread === undefined) return state;
-    return withThread(state, asThread(thread, { title: payload.title, updated: Date.now() }));
-  },
-  autoTitle: (
-    state: ChatState,
-    payload: { readonly threadId: string; readonly title: string; readonly from: string },
-  ) => {
-    const thread = state.threads.find((candidate) => candidate.id === payload.threadId);
-    if (thread === undefined || thread.title !== payload.from) return state;
     return withThread(state, asThread(thread, { title: payload.title, updated: Date.now() }));
   },
   archive: (state: ChatState, payload: { readonly threadId: string }) => {

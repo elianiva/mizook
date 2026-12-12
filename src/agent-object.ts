@@ -1,7 +1,7 @@
 import type { Overview } from "@mizook/admin-api";
-import type { Attachment } from "@mizook/chat-sync";
+import { ClientFrameJson, ServerFrame } from "@mizook/chat-sync";
 import { DurableObject } from "cloudflare:workers";
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { Agent } from "./agent.ts";
 import { Backup } from "./backup.ts";
 import { Bot, RECOVER_AFTER_MS } from "./bot.ts";
@@ -23,8 +23,8 @@ import { Artifacts } from "./artifacts.ts";
 import { Commands } from "./commands.ts";
 import { State } from "./state.ts";
 import { Approvals } from "./approvals.ts";
-import { WebThreads } from "./chat/threads.ts";
-import type { WebState, WebStatus, WebTurnResult } from "./chat/types.ts";
+import { WebThread } from "./chat/web-thread.ts";
+import { WebLive } from "./chat/web-live.ts";
 import * as read from "./admin/read.ts";
 import { edit as applyEdit, type EditOutcome } from "./admin/edit.ts";
 
@@ -221,6 +221,7 @@ export class AgentObject extends DurableObject<Env> {
       },
       globalSkills: globalSkills(hub),
       automations: automationsClient(() => automationsObject(this.env)),
+      webSockets: (place) => this.ctx.getWebSockets(place),
     };
   }
 
@@ -242,65 +243,6 @@ export class AgentObject extends DurableObject<Env> {
     const reply = this.runtime.runPromise(Bot.use((bot) => bot.turn(place, text, requestId)));
     await this.rearmAlarm();
     return reply;
-  }
-
-  async webTurn(
-    place: string,
-    text: string,
-    requestId: string,
-    where: string,
-    first: boolean,
-    attachments: ReadonlyArray<Attachment>,
-  ): Promise<WebTurnResult> {
-    return this.runtime.runPromise(
-      Bot.use((bot) => bot.beginWebTurn(place, text, requestId, where, first, attachments)).pipe(
-        Effect.tap(Effect.promise(() => this.rearmAlarm())),
-        Effect.catchCause((cause) =>
-          Effect.as(Effect.logError("web turn failed to start", cause), {
-            ok: false as const,
-            reason: "The turn could not start. Try again.",
-          }),
-        ),
-      ),
-    );
-  }
-
-  async webStatus(place: string): Promise<WebStatus> {
-    const [running, approvals] = await Promise.all([
-      this.runtime.runPromise(
-        Agent.use((agent) =>
-          Effect.map(agent.pending, (turns) => turns.some((turn) => turn.chatId === place)),
-        ),
-      ),
-      this.runtime.runPromise(Approvals.use((pending) => pending.unposted(place))),
-    ]);
-    return {
-      running,
-      approvals: approvals.map(({ id, summary, match, created }) => ({
-        id,
-        summary,
-        match,
-        created,
-      })),
-    };
-  }
-
-  async webState(place: string, after = 0): Promise<WebState> {
-    const [messages, status] = await Promise.all([
-      this.runtime.runPromise(WebThreads.use((threads) => threads.messages(place, after))),
-      this.webStatus(place),
-    ]);
-    return { messages, ...status };
-  }
-
-  async webStop(place: string): Promise<boolean> {
-    return this.runtime.runPromise(
-      Agent.use((agent) => agent.stop(place)).pipe(
-        Effect.catchCause((cause) =>
-          Effect.as(Effect.logError("stopping a web turn failed", cause), false),
-        ),
-      ),
-    );
   }
 
   async postTo(place: string, text: string): Promise<void> {
@@ -474,7 +416,62 @@ export class AgentObject extends DurableObject<Env> {
     return reply;
   }
 
+  /**
+   * A browser opening one web thread. The Worker checked who it is and passes
+   * it as `x-mizook-actor`. The socket hibernates with the object between frames.
+   */
+  private openWebThread(request: Request): Response {
+    const threadId = new URL(request.url).pathname.split("/").at(-1) ?? "";
+    if (!/^[\w-]{1,64}$/.test(threadId)) return new Response("Bad thread", { status: 400 });
+    const place = `web:${threadId}`;
+    const pair = new WebSocketPair();
+    const [browser, server] = [pair[0], pair[1]];
+    // A heartbeat answers without waking the object.
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    this.ctx.acceptWebSocket(server, [place]);
+    server.serializeAttachment({ place, who: request.headers.get("x-mizook-actor") ?? "web" });
+    this.ctx.waitUntil(this.runtime.runPromise(WebThread.use((web) => web.open(server, place))));
+    return new Response(null, { status: 101, webSocket: browser });
+  }
+
+  override async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    const { place, who } = socket.deserializeAttachment() as { place: string; who: string };
+    const text = typeof data === "string" ? data : new TextDecoder().decode(data);
+    if (text === "ping") return socket.send("pong");
+    const frame = Schema.decodeOption(ClientFrameJson)(text);
+    if (Option.isNone(frame)) return;
+    if (frame.value._tag === "Approve") {
+      const { approvalId, action } = frame.value;
+      const ok = await this.act(who, action, approvalId);
+      await this.runtime.runPromise(
+        Effect.gen(function* () {
+          const live = yield* WebLive;
+          const pending = yield* (yield* Approvals).unposted(place);
+          yield* live.approvals(
+            place,
+            pending.map(({ id, summary, match, created }) => ({ id, summary, match, created })),
+          );
+          if (!ok)
+            yield* live.send(
+              socket,
+              ServerFrame.cases.Notice.make({ reason: "That approval expired." }),
+            );
+        }).pipe(Effect.catchCause((cause) => Effect.logError("web approval failed", cause))),
+      );
+      return;
+    }
+    const received = frame.value;
+    await this.runtime.runPromise(WebThread.use((web) => web.receive(socket, place, received)));
+    await this.rearmAlarm();
+  }
+
+  override async webSocketClose(socket: WebSocket, code: number): Promise<void> {
+    socket.close(code === 1005 ? 1000 : code);
+  }
+
   override async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("upgrade")?.toLowerCase() === "websocket")
+      return this.openWebThread(request);
     const response = await this.runtime.runPromise(
       Bot.use((bot) => bot.webhook(request, (task) => this.ctx.waitUntil(task))),
     );

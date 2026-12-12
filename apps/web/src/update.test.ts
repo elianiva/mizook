@@ -2,13 +2,12 @@
 import { Option } from "effect";
 import { fromString } from "foldkit/url";
 import { expect, test } from "vite-plus/test";
-import type { ChatState, ThreadSummary } from "@mizook/chat-sync";
+import { isBusy, ServerFrame, type ChatState, type ThreadSummary } from "@mizook/chat-sync";
 import { Message as UiMessage } from "@mizook/ui";
 
 import { Message } from "./message.ts";
 import type { Model } from "./model.ts";
 import type { SyncView } from "./sync.ts";
-import { turnOf } from "./turn-machine.ts";
 import { init, update } from "./update.ts";
 
 const agent = { id: "a1", slug: "web", name: "Web" };
@@ -21,12 +20,10 @@ const thread = (id: string): ThreadSummary => ({
   agent,
   archived: false,
 });
-const idle = { messages: [], running: false, approvals: [] };
 const chat: ChatState = {
   agents: [{ ...agent, isDefault: false, isWebDefault: true }],
   threads: [thread("a"), thread("b")],
   defaultAgent: { slug: agent.slug, name: agent.name },
-  transcripts: { a: idle, b: idle },
 };
 
 const run = (model: Model, ...messages: ReadonlyArray<Message>): Model =>
@@ -42,7 +39,7 @@ const type = (value: string) =>
     }),
   });
 
-const sentFrom = (threadId: string): Model => {
+const opened = (threadId: string): Model => {
   const url = Option.getOrThrow(fromString("https://mzk.test/c"));
   const view: SyncView = {
     state: Option.some(chat),
@@ -54,63 +51,74 @@ const sentFrom = (threadId: string): Model => {
     init({ anchorId: "app" }, url).model,
     Message.Synced({ view }),
     Message.ClickedThread({ id: threadId }),
+    Message.LiveOpened({ threadId }),
+    Message.LiveFrame({
+      threadId,
+      frame: ServerFrame.cases.Snapshot.make({ messages: [], hasOlder: false, approvals: [] }),
+    }),
+  );
+};
+
+const live = (model: Model) => Option.getOrThrow(model.live);
+
+test("a send shows its bubble and the answer's place before the agent hears it", () => {
+  const sent = run(opened("a"), type("hello"), Message.ClickedSend());
+  expect(live(sent).outbox.map((outgoing) => outgoing.text)).toEqual(["hello"]);
+  expect(isBusy(live(sent))).toBe(true);
+  expect(sent.ui.composer.value).toBe("");
+});
+
+test("another thread opens empty and its own send does not touch the first", () => {
+  const sentInA = run(opened("a"), type("in a"), Message.ClickedSend());
+  const inB = run(sentInA, Message.ClickedThread({ id: "b" }));
+  expect(live(inB).threadId).toBe("b");
+  expect(isBusy(live(inB))).toBe(false);
+  // Frames for a thread that is no longer open change nothing.
+  const stray = run(
+    inB,
+    Message.LiveFrame({
+      threadId: "a",
+      frame: ServerFrame.cases.Message.make({
+        message: { id: 9, role: "agent", text: "late", at: 9 },
+      }),
+    }),
+  );
+  expect(live(stray).messages).toEqual([]);
+});
+
+test("a send made while the socket was down goes again once the agent's snapshot arrives", () => {
+  const sent = run(
+    opened("a"),
     type("hello"),
     Message.ClickedSend(),
+    Message.LiveClosed({ threadId: "a" }),
   );
-};
-
-const requestOf = (model: Model, threadId: string): string => {
-  const turn = turnOf(model.turns, threadId);
-  return turn._tag === "Sending" ? turn.requestId : "";
-};
-
-test("a send's result frees the composer after the user opens another thread", () => {
-  const sending = sentFrom("a");
-  const elsewhere = run(sending, Message.ClickedThread({ id: "b" }));
-  const settled = run(
-    elsewhere,
-    Message.SentMessage({ threadId: "a", requestId: requestOf(sending, "a") }),
+  const requestId = live(sent).outbox[0]!.requestId;
+  const back = update(
+    run(sent, Message.LiveOpened({ threadId: "a" })),
+    Message.LiveFrame({
+      threadId: "a",
+      frame: ServerFrame.cases.Snapshot.make({ messages: [], hasOlder: false, approvals: [] }),
+    }),
   );
-  expect(settled.turns).toEqual({});
-  const back = run(
-    settled,
-    Message.ClickedThread({ id: "a" }),
-    type("again"),
-    Message.ClickedSend(),
-  );
-  expect(turnOf(back.turns, "a")._tag).toBe("Sending");
-  expect(back.ui.composer.value).toBe("");
+  expect(back.commands?.map((command) => command.name)).toEqual(["SendFrame"]);
+  expect(live(back.model).outbox.map((outgoing) => outgoing.requestId)).toEqual([requestId]);
 });
 
-test("a send in another thread leaves the first thread waiting", () => {
-  const sending = sentFrom("a");
-  const both = run(
-    sending,
-    Message.ClickedThread({ id: "b" }),
-    type("in b"),
-    Message.ClickedSend(),
+test("a missed turn change asks the agent for the whole thread", () => {
+  const started = run(
+    opened("a"),
+    Message.LiveFrame({
+      threadId: "a",
+      frame: ServerFrame.cases.TurnStarted.make({ turn: { id: "t", startedAt: 0, parts: [] } }),
+    }),
   );
-  expect(turnOf(both.turns, "a")).toEqual(turnOf(sending.turns, "a"));
-  const back = run(both, Message.ClickedThread({ id: "a" }), type("twice"), Message.ClickedSend());
-  expect(back.ui.composer.value).toBe("twice");
-});
-
-test("a failed copy leaves a send in flight alone", () => {
-  const sending = sentFrom("a");
-  const copied = run(sending, Message.FailedCopy());
-  expect(copied.turns).toEqual(sending.turns);
-  expect(run(copied, type("again"), Message.ClickedSend()).ui.composer.value).toBe("again");
-});
-
-test("a queued send frees the composer, and its late result does not take the caret", () => {
-  const sending = sentFrom("a");
-  const requestId = requestOf(sending, "a");
-  const queued = update(
-    sending,
-    Message.SendQueued({ threadId: "a", requestId, commandId: "c1", text: "hello" }),
+  const gap = update(
+    started,
+    Message.LiveFrame({
+      threadId: "a",
+      frame: ServerFrame.cases.TurnChanged.make({ turnId: "t", seq: 3, ops: [] }),
+    }),
   );
-  expect(queued.model.turns).toEqual({});
-  expect(queued.commands?.map((command) => command.name)).toEqual(["AwaitSend"]);
-  const late = update(queued.model, Message.SentMessage({ threadId: "a", requestId }));
-  expect(late.commands ?? []).toEqual([]);
+  expect(gap.commands?.map((command) => command.name)).toEqual(["SendFrame"]);
 });

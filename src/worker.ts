@@ -29,6 +29,7 @@ const PUBLISHED_ARTIFACT_PATH = /^\/a\/([\w-]{16,64})(?:\/.*)?$/;
 const ARTIFACT_DATA_PATH = /^\/d\/([\w-]{16,64})(?:\/([^/]*))?$/;
 const ONE_HOUR_EXPORT_PATH = /^\/x\/([\w-]{16,64})$/;
 const AUTOMATION_HOOK_PATH = /^\/hook\/(\d+)\/([\w-]{16,64})$/;
+const WEB_LIVE_PATH = /^\/c\/live\/([\w-]{1,64})$/;
 const WEB_MEDIA_PATH = /^\/c\/media\/([\w-]+\.(?:png|jpe?g|webp|gif|avif))$/;
 const MAX_HOOK_BODY_CHARS = 100_000;
 
@@ -108,6 +109,24 @@ const webChatHandler = (env: Env) =>
     fetch: (name, request) => Effect.promise(() => env.WebChat.getByName(name).fetch(request)),
   });
 
+/**
+ * A web thread's socket goes to the agent that answers in it. The browser
+ * names the agent; the Hub confirms it exists.
+ */
+const openWebThread = async (request: Request, env: Env, url: URL): Promise<Response> => {
+  if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+    return new Response("Expected a WebSocket", { status: 426 });
+  if (verifierFor(env, env.CHAT_ACCESS_AUD) === undefined)
+    return new Response("The web chat is not configured", { status: 503 });
+  const actor = await accessWho(request, env, env.CHAT_ACCESS_AUD);
+  if (actor === undefined) return new Response("Unauthenticated", { status: 401 });
+  const agent = await hubObject(env).agent(url.searchParams.get("agent") ?? "");
+  if (agent === undefined) return new Response("No such agent", { status: 404 });
+  const headers = new Headers(request.headers);
+  headers.set("x-mizook-actor", actor);
+  return agentObject(env, agent.doName).fetch(new Request(request, { headers }));
+};
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -120,6 +139,8 @@ export default {
     if (pathname === "/admin" || pathname.startsWith("/admin/")) return handleAdmin(request, env);
     if (pathname === "/c/sync" || pathname.startsWith("/c/sync/"))
       return Effect.runPromise(webChatHandler(env)(request));
+    const live = WEB_LIVE_PATH.exec(pathname);
+    if (live !== null) return openWebThread(request, env, url);
     if (pathname === "/c/upload" && request.method === "POST") return uploadWebMedia(request, env);
     const media = WEB_MEDIA_PATH.exec(pathname);
     if (media !== null && (request.method === "GET" || request.method === "HEAD"))

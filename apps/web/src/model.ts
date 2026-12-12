@@ -1,15 +1,13 @@
 import { Schema } from "effect";
 import { AsyncData } from "foldkit";
 import { File as FileSchema } from "foldkit/file";
-import { Attachment, Bootstrap, ChatState, ThreadState } from "@mizook/chat-sync";
+import { Attachment, Bootstrap, ChatState, ThreadLive } from "@mizook/chat-sync";
 import { Confirmation } from "@mizook/ui/confirmation";
 
 import { kit } from "./kit.ts";
-import { Turns } from "./turn-machine.ts";
 import { AppRoute } from "./route.ts";
 
 const BootstrapData = AsyncData.Schema(Bootstrap, Schema.String);
-const ThreadData = AsyncData.Schema(ThreadState, Schema.String);
 
 /**
  * One image in the composer. `file` is there until the upload lands; an image
@@ -28,10 +26,16 @@ export const Model = Schema.Struct({
   anchorId: Schema.String,
   route: AppRoute,
   bootstrap: BootstrapData.schema,
-  thread: ThreadData.schema,
   chat: Schema.Option(ChatState),
+  /** The open thread, live from the agent that answers in it. */
+  live: Schema.Option(ThreadLive),
+  /** The slug of the agent `live` talks to. */
+  liveAgent: Schema.String,
+  /** The open thread's socket is up. */
+  connected: Schema.Boolean,
+  /** The clock a running turn counts its seconds by. */
+  now: Schema.Finite,
   ui: kit.Model,
-  turns: Turns,
   attachments: Schema.Array(PendingImage),
   dragging: Schema.Boolean,
   notice: Schema.Option(Schema.String),

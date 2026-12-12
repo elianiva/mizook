@@ -25,8 +25,6 @@ export class ChatSync extends Context.Service<
       payload: Action.Payload<A>,
     ) => Effect.Effect<Client.Command<A>, Client.ClientError>;
     readonly recover: Effect.Effect<void, Client.ClientError>;
-    /** Waits for the result of a send this lease admitted earlier. */
-    readonly awaitSend: (commandId: string) => Effect.Effect<void, unknown>;
   }
 >()("mizook/ChatSync") {}
 
@@ -93,9 +91,7 @@ export const layer = Layer.effect(
     const openLease = (mode: "persistent" | "volatile") =>
       Client.make(WebChatClient, {
         persistence: { mode },
-        // The source gives one action 15 s (src/web-chat-object.ts), and a send with
-        // images can use most of it. A client that gives up first does not hear the
-        // answer until its next reconcile, up to 30 s later.
+        // The source gives one action 15 s (src/web-chat-object.ts).
         limits: {
           maxSources: 32,
           maxPendingPerSource: 100,
@@ -116,11 +112,6 @@ export const layer = Layer.effect(
       changes,
       submit: (action, payload) => lease.submit(action, payload),
       recover: lease.recover,
-      awaitSend: (commandId) =>
-        lease.restore(WebChat.actions.send, commandId).pipe(
-          Effect.flatMap((command) => command.awaitResult),
-          Effect.asVoid,
-        ),
     });
   }).pipe(Effect.orDie),
 );

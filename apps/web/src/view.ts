@@ -14,14 +14,21 @@ import {
 } from "@mizook/ui";
 import { cx } from "../styled-system/css";
 import { button } from "../styled-system/recipes";
-import type { Approval, ChatMessage, ThreadState, ThreadSummary } from "@mizook/chat-sync";
+import {
+  isBusy,
+  type Approval,
+  type ChatMessage,
+  type ThreadLive,
+  type ThreadSummary,
+  type TurnPart,
+  type TurnView,
+} from "@mizook/chat-sync";
 import { icon, logo } from "@mizook/ui/icon";
 import { isArmed } from "@mizook/ui/confirmation";
 
 import { clock, dayGroup, imageUrl, previewText, timeAgo } from "./format.ts";
 import { Message } from "./message.ts";
 import type { Model } from "./model.ts";
-import { TurnEvent, acceptsTurn } from "./turn-machine.ts";
 import { AppRoute, routeThread } from "./route.ts";
 import { ui } from "./ui.ts";
 import { type Block, type Segment, segmentsOf } from "./generative.ts";
@@ -73,14 +80,21 @@ const labelButton = (
     [icon(h, glyph, 16), label],
   );
 
+const summaryOf = (model: Model): Option.Option<ThreadSummary> =>
+  Option.flatMap(routeThread(model.route), (threadId) =>
+    Option.flatMap(model.chat, (chat) =>
+      Option.fromNullishOr(chat.threads.find((thread) => thread.id === threadId)),
+    ),
+  );
+
 const agentNameOf = (model: Model): string =>
-  Option.match(AsyncData.getData(model.thread), {
+  Option.match(summaryOf(model), {
     onNone: () =>
       Option.match(AsyncData.getData(model.bootstrap), {
         onNone: () => "Web",
         onSome: (data) => data.defaultAgent.name,
       }),
-    onSome: (state) => state.thread.agent.name,
+    onSome: (thread) => thread.agent.name,
   });
 
 const selectedAgentName = (model: Model): string => {
@@ -93,9 +107,9 @@ const headerTitle = (model: Model): string =>
   AppRoute.match<string>(model.route, {
     Home: () => "New thread",
     Thread: () =>
-      Option.match(AsyncData.getData(model.thread), {
+      Option.match(summaryOf(model), {
         onNone: () => "Thread",
-        onSome: (state) => state.thread.title,
+        onSome: (thread) => thread.title,
       }),
     NotFound: () => "Not found",
   });
@@ -238,7 +252,7 @@ const savedText = (model: Model): string | undefined => {
   const hasData = Predicate.isTagged(model.route, "Home")
     ? Option.isSome(AsyncData.getData(model.bootstrap))
     : Predicate.isTagged(model.route, "Thread")
-      ? Option.isSome(AsyncData.getData(model.thread))
+      ? Option.exists(model.live, (live) => live.loaded)
       : false;
   const messages = Predicate.isTagged(model.route, "Thread");
   if (model.offline) {
@@ -502,7 +516,11 @@ const messageView = (
                   [h.span([h.Class(ui.metaMark)], []), h.span([], [agent]), time],
                 ),
               ]),
-          h.div([h.Class(ui.blocks)], replyView(h, message.text, false)),
+          ...(message.activity === undefined ? [] : [activityView(h, message.activity)]),
+          ...(message.text === ""
+            ? []
+            : [h.div([h.Class(ui.blocks)], replyView(h, message.text, false))]),
+          ...(message.error === undefined ? [] : [turnErrorView(h, message.error)]),
           h.div(
             [h.Class(ui.messageActions)],
             [
@@ -535,7 +553,8 @@ const collapseAgentMessages = (
     if (message.role === "agent" && previous?.role === "agent") {
       collapsed[collapsed.length - 1] = {
         ...previous,
-        text: `${previous.text}\n\n${message.text}`,
+        text: [previous.text, message.text].filter((text) => text !== "").join("\n\n"),
+        ...(message.error !== undefined && { error: message.error }),
       };
     } else {
       collapsed.push(message);
@@ -584,8 +603,130 @@ const approvalView = (h: H, approval: Approval): Html =>
     ],
   );
 
-const threadMessages = (model: Model, state: ThreadState, h: H): Html => {
-  const messages = collapseAgentMessages(state.messages);
+const seconds = (ms: number): string => `${Math.max(1, Math.round(ms / 1000))}s`;
+
+/** What a finished turn did, folded under one line: how long it thought, and its steps. */
+const activityView = (h: H, activity: NonNullable<ChatMessage["activity"]>): Html => {
+  const parts = [
+    ...(activity.thoughtMs === undefined ? [] : [`Thought for ${seconds(activity.thoughtMs)}`]),
+    ...(activity.steps.length === 0
+      ? []
+      : [activity.steps.length === 1 ? "1 step" : `${activity.steps.length} steps`]),
+  ];
+  if (parts.length === 0) return null;
+  const summary = parts.join(" · ");
+  if (activity.steps.length === 0) return h.div([h.Class(ui.activity)], [summary]);
+  return h.details(
+    [h.Class(ui.activity)],
+    [
+      h.summary([h.Class(ui.activitySummary)], [summary, icon(h, "chevronDown", 14)]),
+      h.ol(
+        [h.Class(ui.turnSteps)],
+        activity.steps.map((label, index) =>
+          h.li([h.Key(String(index)), h.Class(ui.turnStep({ status: "done" }))], [label]),
+        ),
+      ),
+    ],
+  );
+};
+
+const turnErrorView = (h: H, error: string): Html =>
+  h.div(
+    [h.Class(ui.turnError), h.Role("alert")],
+    [
+      icon(h, "alert", 16),
+      h.span([h.Class(ui.spacer)], [error]),
+      labelButton(h, "refresh", "Again", Message.ClickedAgain(), "ghost"),
+    ],
+  );
+
+/** The newest thing the turn is doing, as a word the status line can show. */
+const doingNow = (turn: TurnView | undefined): string => {
+  const last = turn?.parts.at(-1);
+  if (last === undefined) return "Thinking";
+  if (last._tag === "Thinking") return "Thinking";
+  // A running step already names itself in its own row.
+  if (last._tag === "Step") return last.status === "running" ? "Working" : "Thinking";
+  return "Writing";
+};
+
+const partView = (
+  h: H,
+  part: TurnPart,
+  index: number,
+  last: boolean,
+  now: number,
+  startedAt: number,
+): Html => {
+  switch (part._tag) {
+    case "Thinking": {
+      const open = last && part.ms === undefined;
+      const label = open ? "Thinking" : `Thought for ${seconds(part.ms ?? now - startedAt)}`;
+      return h.details(
+        [h.Key(`p${index}`), h.Class(ui.thought), ...(open ? [h.Open(true)] : [])],
+        [
+          h.summary([h.Class(ui.activitySummary)], [label, icon(h, "chevronDown", 14)]),
+          h.p([h.Class(ui.thoughtText)], [part.text.trim()]),
+        ],
+      );
+    }
+    case "Step":
+      return h.div(
+        [h.Key(`p${index}`), h.Class(ui.turnStep({ status: part.status })), h.Role("status")],
+        [part.label],
+      );
+    case "Text":
+      return h.div([h.Key(`p${index}`), h.Class(ui.blocks)], replyView(h, part.text, last));
+  }
+};
+
+/**
+ * The answer as it happens: the model's thinking, each step it takes, and its
+ * text, in the order it wrote them, with a status line that names what it is
+ * doing and for how long. Before the turn starts, the line shows at once, so
+ * the answer's place appears the moment the user sends.
+ */
+const liveTurnView = (model: Model, h: H, live: ThreadLive): Html => {
+  const turn = live.turn?.view;
+  const startedAt = turn?.startedAt ?? live.expecting ?? model.now;
+  const parts = turn?.parts ?? [];
+  const retry = turn?.retry;
+  const status =
+    retry !== undefined
+      ? `Retrying in ${seconds(Math.max(0, retry.at - model.now))}`
+      : !model.connected
+        ? "Connecting"
+        : doingNow(turn);
+  return h.article(
+    [h.Key("live"), h.Class(ui.message({ role: "agent", continued: false })), h.AriaBusy(true)],
+    [
+      ...parts.map((part, index) =>
+        partView(h, part, index, index === parts.length - 1, model.now, startedAt),
+      ),
+      h.div(
+        [h.Class(ui.working), h.Role("status")],
+        [
+          h.span([h.Class(ui.workingMark)], []),
+          h.span([h.Class(ui.workingLabel)], [status]),
+          h.span([h.Class(ui.workingTime)], [seconds(model.now - startedAt)]),
+        ],
+      ),
+    ],
+  );
+};
+
+/** A send the agent has not taken yet, shown as the user's bubble. */
+const outgoingAsMessage = (outgoing: ThreadLive["outbox"][number]): ChatMessage => ({
+  id: Number.MAX_SAFE_INTEGER,
+  role: "user",
+  text: outgoing.text,
+  at: outgoing.at,
+  requestId: outgoing.requestId,
+  ...(outgoing.attachments !== undefined && { attachments: outgoing.attachments }),
+});
+
+const threadMessages = (model: Model, live: ThreadLive, thread: ThreadSummary, h: H): Html => {
+  const messages = collapseAgentMessages([...live.messages, ...live.outbox.map(outgoingAsMessage)]);
   return h.div(
     [h.Class(ui.messagesWrap)],
     [
@@ -593,44 +734,32 @@ const threadMessages = (model: Model, state: ThreadState, h: H): Html => {
         [
           h.Class(ui.messages),
           // A thread of its own starts at its bottom and follows it.
-          h.Key(`messages-${state.thread.id}`),
-          h.OnMount(FollowLatest({ threadId: state.thread.id })),
+          h.Key(`messages-${live.threadId}`),
+          h.OnMount(FollowLatest({ threadId: live.threadId })),
           h.AriaLive("polite"),
         ],
         [
           h.div(
             [h.Class(ui.messagesInner)],
             [
+              ...(live.hasOlder
+                ? [
+                    h.div(
+                      [h.Key("older"), h.Class(ui.older)],
+                      [labelButton(h, "arrowDown", "Earlier", Message.ClickedOlder(), "ghost")],
+                    ),
+                  ]
+                : []),
               ...messages.map((message, index) =>
                 messageView(
                   message,
                   h,
-                  agentRoleLabel(state.thread),
+                  agentRoleLabel(thread),
                   messages[index - 1]?.role === message.role,
                   Option.exists(model.copied, (copied) => copied.id === message.id),
                 ),
               ),
-              ...(state.streaming !== undefined
-                ? [
-                    h.article(
-                      [h.Key("live"), h.Class(ui.message({ role: "agent", continued: true }))],
-                      [h.div([h.Class(ui.blocks)], replyView(h, state.streaming, true))],
-                    ),
-                  ]
-                : []),
-              ...(state.running
-                ? [
-                    h.div(
-                      [h.Class(ui.working), h.Role("status")],
-                      [
-                        h.span([h.Class(ui.workingMark)], []),
-                        h.span([h.Class(ui.workingMark)], []),
-                        h.span([h.Class(ui.workingMark)], []),
-                        h.span([h.Class(ui.srOnly)], ["Working"]),
-                      ],
-                    ),
-                  ]
-                : []),
+              ...(isBusy(live) ? [liveTurnView(model, h, live)] : []),
             ],
           ),
           h.div([h.Id("messages-end"), h.Class(ui.messagesEnd)], []),
@@ -762,34 +891,31 @@ const bigState = (h: H, glyph: GlyphName, title: string, action?: Html): Html =>
     ],
   );
 
-const threadContent = (model: Model, h: H): Html =>
-  AsyncData.matchData(model.thread, {
-    onEmpty: () => h.section([h.Class(ui.messages)], [h.div([h.Class(ui.messagesInner)], [])]),
-    onFailure: (error) =>
-      bigState(
-        h,
-        "alert",
-        error,
-        iconButton(h, "refresh", "Retry", Message.ClickedRetry(), "line"),
-      ),
-    onData: (state) =>
-      state.messages.length === 0 && !state.running
+const threadContent = (model: Model, h: H): Html => {
+  const thread = summaryOf(model);
+  if (Option.isNone(thread))
+    return Option.isSome(model.chat)
+      ? bigState(
+          h,
+          "alert",
+          "That chat is gone.",
+          labelButton(h, "plus", "New thread", Message.ClickedNewChat(), "primary"),
+        )
+      : h.section([h.Class(ui.messages)], [h.div([h.Class(ui.messagesInner)], [])]);
+  return Option.match(model.live, {
+    onNone: () => h.section([h.Class(ui.messages)], [h.div([h.Class(ui.messagesInner)], [])]),
+    onSome: (live) =>
+      live.loaded && live.messages.length === 0 && !isBusy(live) && live.outbox.length === 0
         ? bigState(h, "thread", "Empty")
-        : threadMessages(model, state, h),
+        : threadMessages(model, live, thread.value, h),
   });
+};
 
 const composerBox = (model: Model, h: H, config: PartsConfig<Message>, running: boolean): Html => {
   const textarea = Textarea.parts(model.ui.composer, h, config);
   const empty = model.ui.composer.value.trim() === "";
   const uploading = model.attachments.some((image) => Option.isNone(image.uploaded));
   const canSend = (!empty || model.attachments.length > 0) && !uploading;
-  // From Home, Send starts a new thread, which nothing waits on.
-  const active = routeThread(model.route);
-  const turnAccepts = (event: Parameters<typeof acceptsTurn>[2]) =>
-    Option.match(active, {
-      onNone: () => true,
-      onSome: (threadId) => acceptsTurn(model.turns, threadId, event),
-    });
   const agent = agentNameOf(model);
   return h.div(
     [
@@ -886,13 +1012,12 @@ const composerBox = (model: Model, h: H, config: PartsConfig<Message>, running: 
                   h.Class(button({ tone: "danger", size: "icon" })),
                   h.AriaLabel("Stop"),
                   h.Title("Stop"),
-                  h.Disabled(!turnAccepts(TurnEvent.Stop())),
                   h.OnClick(Message.ClickedStop()),
                 ],
                 [icon(h, "stop", 16)],
               )
             : iconButton(h, "send", "Send", Message.ClickedSend(), "primary", [
-                h.Disabled(!canSend || !turnAccepts(TurnEvent.Send({ requestId: "" }))),
+                h.Disabled(!canSend),
               ]),
         ],
       ),
@@ -911,11 +1036,10 @@ const toastView = (model: Model, h: H): Html =>
   });
 
 const composer = (model: Model, h: H, config: PartsConfig<Message>): Html => {
-  const state = AsyncData.getData(model.thread);
-  const running = Option.match(state, { onNone: () => false, onSome: (value) => value.running });
-  const approvals = Option.match(state, {
-    onNone: () => [],
-    onSome: (value) => value.approvals,
+  const running = Option.exists(model.live, isBusy);
+  const approvals = Option.match(model.live, {
+    onNone: (): ReadonlyArray<Approval> => [],
+    onSome: (live) => live.approvals,
   });
   return h.div(
     [h.Class(ui.composer)],
@@ -956,11 +1080,11 @@ const menuItem = (
 
 const header = (model: Model, h: H, config: PartsConfig<Message>): Html => {
   const drawer = Drawer.parts(model.ui.drawer, h, config);
-  const state = AsyncData.getData(model.thread);
+  const state = summaryOf(model);
   const hasThread = Predicate.isTagged(model.route, "Thread") && Option.isSome(state);
   const armed = Option.match(state, {
     onNone: () => false,
-    onSome: (value) => isArmed(model.armedArchive, value.thread.id),
+    onSome: (thread) => isArmed(model.armedArchive, thread.id),
   });
   return h.header(
     [h.Class(ui.header)],

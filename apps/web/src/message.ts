@@ -4,7 +4,7 @@ import { defineMessageUnion } from "foldkit/message";
 import { UrlRequest } from "foldkit/navigation";
 import { Url } from "foldkit/url";
 import { Message as UiMessage } from "@mizook/ui";
-import { Attachment, ThreadSummary } from "@mizook/chat-sync";
+import { Attachment, ServerFrame, ThreadSummary } from "@mizook/chat-sync";
 
 import { SyncView } from "./sync.ts";
 
@@ -17,7 +17,6 @@ export const Message = defineMessageUnion({
   ScrolledThread: { threadId: Schema.String, atBottom: Schema.Boolean },
 
   Synced: { view: SyncView },
-  RefreshTick: {},
   Refreshed: {},
   FailedRefresh: { reason: Schema.String },
   Recovered: {},
@@ -30,26 +29,13 @@ export const Message = defineMessageUnion({
   DraggedImagesOver: {},
   DraggedImagesAway: {},
 
-  SentMessage: { threadId: Schema.String, requestId: Schema.String },
-  FailedSend: {
-    reason: Schema.String,
-    text: Schema.String,
-    threadId: Schema.String,
-    requestId: Schema.String,
-    attachments: Schema.optionalKey(Schema.Array(Attachment)),
-  },
-  /** The send outlasted the composer's wait; the sync client still delivers it. */
-  SendQueued: {
-    threadId: Schema.String,
-    requestId: Schema.String,
-    commandId: Schema.String,
-    text: Schema.String,
-    attachments: Schema.optionalKey(Schema.Array(Attachment)),
-  },
-  Stopped: { threadId: Schema.String, ok: Schema.Boolean },
-  FailedStop: { threadId: Schema.String, reason: Schema.String },
-  Approved: { ok: Schema.Boolean },
-  FailedApprove: { reason: Schema.String },
+  LiveOpened: { threadId: Schema.String },
+  LiveFrame: { threadId: Schema.String, frame: ServerFrame },
+  LiveClosed: { threadId: Schema.String },
+  SentFrame: {},
+  Ticked: { now: Schema.Finite },
+  Created: {},
+  FailedCreate: { reason: Schema.String },
   Renamed: { thread: ThreadSummary },
   FailedRename: { reason: Schema.String },
   Archived: { id: Schema.String },
@@ -65,6 +51,9 @@ export const Message = defineMessageUnion({
   ClickedSend: {},
   ClickedStop: {},
   ClickedRetry: {},
+  /** Answer the newest message again, after a turn that failed or stopped. */
+  ClickedAgain: {},
+  ClickedOlder: {},
   ClickedRename: {},
   ClickedCloseRename: {},
   ClickedSaveRename: {},

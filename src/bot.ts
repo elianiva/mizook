@@ -26,6 +26,9 @@ import { Blobs } from "./blobs.ts";
 import { Commands } from "./commands.ts";
 import { COMMANDS } from "./command-list.ts";
 import { WebChatClient } from "./chat/web-chat-client.ts";
+import { WebLive } from "./chat/web-live.ts";
+import { WebThreads } from "./chat/threads.ts";
+import { ServerFrame } from "@mizook/chat-sync";
 import type { WebTurnResult } from "./chat/types.ts";
 import type { Attachment } from "@mizook/chat-sync";
 import { Agents, Self } from "./host.ts";
@@ -94,6 +97,8 @@ export class Bot extends Context.Service<
       const self = yield* Self;
       const agents = yield* Agents;
       const webChat = yield* WebChatClient;
+      const webLive = yield* WebLive;
+      const webThreads = yield* WebThreads;
       const services = yield* Effect.context<never>();
       const run = Effect.runPromiseWith(services);
 
@@ -218,13 +223,18 @@ export class Bot extends Context.Service<
           });
         });
 
+      /** A message outside a turn's answer, such as an error, saved and shown at once. */
+      const postToWeb = (place: string, text: string) =>
+        webThreads.append(place, { role: "agent", text, at: Date.now() }).pipe(
+          Effect.flatMap((message) =>
+            webLive.broadcast(place, ServerFrame.cases.Message.make({ message })),
+          ),
+          Effect.tapError((error) => Effect.logError("web message failed", error)),
+          Effect.ignore,
+        );
+
       const deliver = (threadId: string, text: string) =>
-        isWebPlace(threadId)
-          ? webChat.appendAgent(threadId, text).pipe(
-              Effect.tapError((error) => Effect.logError("web bubble failed", error)),
-              Effect.ignore,
-            )
-          : post(threadId, text);
+        isWebPlace(threadId) ? postToWeb(threadId, text) : post(threadId, text);
 
       const postMidTurnBubbleStraightToChat = (threadId: string, text: string) =>
         deliver(threadId, text).pipe(Effect.ignore);
@@ -252,7 +262,7 @@ export class Bot extends Context.Service<
         Effect.gen(function* () {
           const pending = yield* approvals.unposted(threadId);
           if (isWebPlace(threadId)) {
-            yield* webChat.setStatus(threadId, true, pending.map(sourceApproval));
+            yield* webLive.approvals(threadId, pending.map(sourceApproval));
             return;
           }
           for (const a of pending) {
@@ -307,8 +317,6 @@ export class Bot extends Context.Service<
           if (reply.trim() !== "") yield* deliver(threadId, reply);
           yield* postApprovalCards(threadId);
           if (isWebPlace(threadId)) {
-            const pending = yield* approvals.unposted(threadId);
-            yield* webChat.setStatus(threadId, false, pending.map(sourceApproval));
             if (renameFrom !== undefined) {
               const title = yield* agent
                 .title(chatId)
@@ -565,7 +573,13 @@ export class Bot extends Context.Service<
                       "Something went wrong on my side. I'll try to finish that.",
                     ).pipe(Effect.ignore),
                   ),
-                  Effect.andThen(webChat.setStatus(place, false, []).pipe(Effect.ignore)),
+                  Effect.andThen(
+                    Effect.flatMap(webLive.turn(place), (live) =>
+                      live === undefined
+                        ? Effect.void
+                        : webLive.endTurn(place, live.view.id, "failed", undefined),
+                    ),
+                  ),
                 ),
               ),
             ),
