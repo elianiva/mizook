@@ -1,0 +1,247 @@
+// The web chat send path: the tab's outbox (apps/web/src/update.ts and
+// packages/chat-sync `applyFrame`) and the agent that takes a send
+// (src/chat/web-thread.ts).
+//
+// A send goes into the tab's outbox and, when the socket is open, out as a
+// Send frame. The agent saves it, acks it to every tab with Accepted, and then
+// starts the turn: TurnStarted, and TurnEnded once it answers. A send that
+// lands while a turn runs joins that turn. A socket that drops loses the
+// frames in flight both ways. When it opens, or when the tab asks with
+// Resync, the agent sends a Snapshot, and the tab sends again each send that
+// the snapshot shows the agent never took.
+//
+// The tab waits on an answer (`expecting`, its "Thinking" line) from a send
+// until a turn starts or the agent writes a message.
+//
+// DEDUPE is the agent's check that it took a request id before (`byRequest`,
+// and the unique index under it). SETTLE_ON_FAILURE is the fix for a turn
+// that fails to start: the agent writes the failure as a message to every
+// tab. The code before it sent the one tab a Notice, which ends no wait.
+type Req;
+
+type Frame =
+    | Accepted { req: Req }
+    | Said
+    | Started
+    | Ended
+    | Notice
+    | Snapshot { taken: Set<Req>, running: Bool }
+
+const DEDUPE: Bool;
+const SETTLE_ON_FAILURE: Bool;
+const MAX_DROPS: Int;
+
+struct State {
+    // The tab.
+    sent: Set<Req>,
+    outbox: Set<Req>,
+    expecting: Bool,
+    turn: Bool,
+    // The socket, and the frames in flight on it each way.
+    open: Bool,
+    drops: 0..=MAX_DROPS,
+    resynced: Bool,
+    up: Seq<Req>,
+    down: Seq<Frame>,
+    // The agent: the sends in its transcript, how many times each began a
+    // turn or joined one, and whether a turn runs.
+    taken: Set<Req>,
+    begins: Map<Req, 0..=3>,
+    running: Bool,
+}
+
+fn resend(up: Seq<Req>, rest: Set<Req>) -> Seq<Req> {
+    if rest.len() == 0 {
+        up
+    } else {
+        let r = choose r in rest { true };
+        resend(up.push(r), rest - {r})
+    }
+}
+
+impl State {
+    // A new thread's tab: the first send can leave before its socket opens.
+    action init() -> State {
+        State {
+            sent: {},
+            outbox: {},
+            expecting: false,
+            turn: false,
+            open: false,
+            drops: 0,
+            resynced: false,
+            up: [],
+            down: [],
+            taken: {},
+            begins: { r -> 0 for r: Req },
+            running: false,
+        }
+    }
+
+    // A frame to every open socket on the thread.
+    fn tell(self, f: Frame) -> Seq<Frame> {
+        if self.open { self.down.push(f) } else { self.down }
+    }
+
+    fn snapshot(self) -> Frame {
+        Snapshot { taken: self.taken, running: self.running }
+    }
+
+    // ClickedSend: the bubble and the "Thinking" line show at once.
+    action click(self, r: Req) -> State {
+        require !(r in self.sent);
+        Self {
+            ..self,
+            sent: self.sent | {r},
+            outbox: self.outbox | {r},
+            expecting: true,
+            up: if self.open { self.up.push(r) } else { self.up },
+        }
+    }
+
+    // The agent takes the next Send frame. Starting the turn can fail.
+    action receive(self) -> State {
+        require self.up.len() > 0;
+        let r = self.up.head();
+        let s = Self { ..self, up: self.up.tail() };
+        let ack = s.tell(Accepted { req: r });
+        if DEDUPE && r in s.taken {
+            Self { ..s, down: ack }
+        } else {
+            let t = Self { ..s, taken: s.taken | {r}, down: ack };
+            any started: Bool {
+                if !started {
+                    Self { ..t, down: t.tell(if SETTLE_ON_FAILURE { Said } else { Notice }) }
+                } else if t.running {
+                    Self { ..t, begins: t.begins.update(r, t.begins[r] + 1) }
+                } else {
+                    Self {
+                        ..t,
+                        begins: t.begins.update(r, t.begins[r] + 1),
+                        running: true,
+                        down: t.tell(Started),
+                    }
+                }
+            }
+        }
+    }
+
+    // The turn answers, is stopped, or fails, and TurnEnded carries its message.
+    action finish(self) -> State {
+        require self.running;
+        Self { ..self, running: false, down: self.tell(Ended) }
+    }
+
+    action drop(self) -> State {
+        require self.open;
+        require self.drops < MAX_DROPS;
+        Self { ..self, open: false, drops: self.drops + 1, up: [], down: [] }
+    }
+
+    action connect(self) -> State {
+        require !self.open;
+        Self { ..self, open: true, down: [self.snapshot()] }
+    }
+
+    // A TurnChanged out of order makes the tab ask for the whole state.
+    action resync(self) -> State {
+        require self.open;
+        require !self.resynced;
+        Self { ..self, resynced: true, down: self.down.push(self.snapshot()) }
+    }
+
+    action hear(self) -> State {
+        require self.down.len() > 0;
+        let f = self.down.head();
+        let s = Self { ..self, down: self.down.tail() };
+        match f {
+            Accepted { req } => Self { ..s, outbox: s.outbox - {req} },
+            Said => Self { ..s, expecting: false },
+            Started => Self { ..s, turn: true, expecting: false },
+            Ended => Self { ..s, turn: false, expecting: false },
+            Notice => s,
+            Snapshot { taken, running } => {
+                let outbox = s.outbox - taken;
+                Self {
+                    ..s,
+                    outbox,
+                    turn: running,
+                    expecting: outbox.len() > 0 && !running,
+                    up: resend(s.up, outbox),
+                }
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any r: Req { self.click(r) },
+            self.receive(),
+            self.finish(),
+            self.drop(),
+            self.connect(),
+            self.resync(),
+            self.hear(),
+        }
+    }
+
+    // Each message the user sent reaches the model once, however often it
+    // went out again.
+    fn begins_once(self) -> Bool {
+        all r: Req { self.begins[r] <= 1 }
+    }
+
+    // A send leaves the outbox only once the agent has it.
+    fn kept(self) -> Bool {
+        all r in self.sent { r in self.outbox || r in self.taken }
+    }
+
+    fn busy(self) -> Bool { self.expecting || self.turn }
+
+    // The tab stops waiting, whatever happens to the turn.
+    fn frees() -> Temporal {
+        leads_to(|s: State| s.busy(), |s: State| !s.busy())
+    }
+
+    // Every send reaches the agent, across a dropped socket.
+    fn delivered() -> Temporal {
+        all r: Req { leads_to(|s: State| r in s.sent, |s: State| r in s.taken) }
+    }
+}
+
+model send {
+    type Req = {r1, r2};
+    const DEDUPE = true;
+    const SETTLE_ON_FAILURE = true;
+    const MAX_DROPS = 1;
+    init = State::init;
+    next = State::next;
+    invariants = [State::begins_once, State::kept];
+    properties = [State::frees, State::delivered];
+    // Frames in flight arrive, turns end, and a closed socket opens again.
+    fairness = [
+        weakly_fair(|s: State| s.receive()),
+        weakly_fair(|s: State| s.hear()),
+        weakly_fair(|s: State| s.finish()),
+        weakly_fair(|s: State| s.connect()),
+    ];
+    deadlock = false;
+}
+
+// A snapshot that left before a send arrives after it, and the tab sends the
+// send again.
+model send_without_dedupe {
+    ..send;
+    const DEDUPE = false;
+    properties = [];
+    expect = invariant(State::begins_once);
+}
+
+// A turn that fails to start leaves the tab thinking until it reloads.
+model notice_on_failure {
+    ..send;
+    const SETTLE_ON_FAILURE = false;
+    invariants = [];
+    properties = [State::frees];
+    expect = property(State::frees);
+}

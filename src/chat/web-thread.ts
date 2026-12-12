@@ -79,19 +79,20 @@ export class WebThread extends Context.Service<
         );
 
       const snapshot = (socket: WebSocket, place: string) =>
-        Effect.gen(function* () {
-          const page = yield* threads.page(place);
-          const turn = yield* live.turn(place);
-          yield* live.send(
-            socket,
-            ServerFrame.cases.Snapshot.make({
+        live.sendFresh(
+          socket,
+          place,
+          Effect.gen(function* () {
+            const page = yield* threads.page(place);
+            const turn = yield* live.turn(place);
+            return ServerFrame.cases.Snapshot.make({
               messages: page.messages,
               hasOlder: page.hasOlder,
               approvals: yield* approvalsOf(place),
               ...(turn !== undefined && { turn }),
-            }),
-          );
-        });
+            });
+          }),
+        );
 
       const refuse = (place: string, text: string) =>
         threads
@@ -116,7 +117,14 @@ export class WebThread extends Context.Service<
             : yield* agents.placeLabel(place);
           const result = yield* bot.beginWebTurn(place, text, requestId, where, first, attachments);
           if (!result.ok) yield* refuse(place, result.reason);
-        });
+        }).pipe(
+          // Every tab waits on this answer, so the failure is one, not a notice to one tab.
+          Effect.catchCause((cause) =>
+            Effect.logError("starting a web turn failed", cause).pipe(
+              Effect.andThen(refuse(place, "Something went wrong on my side. Try again.")),
+            ),
+          ),
+        );
 
       const send = (
         socket: WebSocket,

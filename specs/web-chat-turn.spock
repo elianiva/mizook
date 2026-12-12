@@ -1,0 +1,186 @@
+// One web thread's turns, as the agent streams them and a tab shows them
+// (src/chat/web-live.ts, the `snapshot` in src/chat/web-thread.ts, and
+// packages/chat-sync `applyFrame`).
+//
+// The agent keeps the running turn in memory with a number, `seq`, that grows
+// by one with each change. It broadcasts TurnStarted, TurnChanged { seq }, and
+// TurnEnded, which carries the answer, to every socket on the thread. A socket
+// that opens, or a tab that asks with Resync, gets a Snapshot of the messages
+// and the running turn. A TurnChanged that does not follow the tab's own seq
+// makes the tab ask again. A socket delivers frames in the order they left.
+//
+// The snapshot reads the messages and the turn, and then sends. A broadcast
+// between the reads and the send reaches the tab first, and the older snapshot
+// then replaces it.
+// ATOMIC_SNAPSHOT is the fix: a snapshot goes only if no broadcast happened
+// since its reads, and reads again otherwise.
+type Turn;
+
+const STEPS: Int;
+const ATOMIC_SNAPSHOT: Bool;
+
+struct Live { turn: Turn, seq: 0..=STEPS }
+
+type Frame =
+    | Snapshot { live: Option<Live>, answered: Set<Turn> }
+    | Started { turn: Turn }
+    | Changed { turn: Turn, seq: Int }
+    | Ended { turn: Turn }
+
+struct State {
+    // The agent. `answered` is the transcript: each turn's answer.
+    started: Set<Turn>,
+    running: Option<Live>,
+    answered: Set<Turn>,
+    // A snapshot is owed, and one read but not sent yet.
+    asked: Bool,
+    reading: Option<Frame>,
+    // A broadcast happened since the snapshot's reads.
+    stale: Bool,
+    down: Seq<Frame>,
+    // The tab.
+    loaded: Bool,
+    shown: Option<Live>,
+    seen: Set<Turn>,
+}
+
+impl State {
+    // A tab opens the thread before its first turn or during one.
+    action init() -> State {
+        State {
+            started: {},
+            running: None,
+            answered: {},
+            asked: true,
+            reading: None,
+            stale: false,
+            down: [],
+            loaded: false,
+            shown: None,
+            seen: {},
+        }
+    }
+
+    fn broadcast(self, f: Frame) -> State {
+        Self { ..self, down: self.down.push(f), stale: true }
+    }
+
+    // Turns run one at a time.
+    action start(self, t: Turn) -> State {
+        require self.running == None;
+        require !(t in self.started);
+        Self { ..self, started: self.started | {t}, running: Some(Live { turn: t, seq: 0 }) }
+            .broadcast(Started { turn: t })
+    }
+
+    action change(self) -> State {
+        require let Some(l) = self.running;
+        require l.seq < STEPS;
+        let seq = l.seq + 1;
+        Self { ..self, running: Some(Live { turn: l.turn, seq }) }.broadcast(Changed { turn: l.turn, seq })
+    }
+
+    // The answer is saved, and then TurnEnded goes with it.
+    action end(self) -> State {
+        require let Some(l) = self.running;
+        Self { ..self, running: None, answered: self.answered | {l.turn} }.broadcast(Ended { turn: l.turn })
+    }
+
+    action read_snapshot(self) -> State {
+        require self.asked;
+        require self.reading == None;
+        Self {
+            ..self,
+            asked: false,
+            reading: Some(Snapshot { live: self.running, answered: self.answered }),
+            stale: false,
+        }
+    }
+
+    action send_snapshot(self) -> State {
+        require let Some(f) = self.reading;
+        if ATOMIC_SNAPSHOT && self.stale {
+            Self { ..self, reading: None, asked: true }
+        } else {
+            Self { ..self, reading: None, down: self.down.push(f) }
+        }
+    }
+
+    fn follows(self, t: Turn, seq: Int) -> Bool {
+        match self.shown { None => false, Some(l) => l.turn == t && l.seq + 1 == seq }
+    }
+
+    action hear(self) -> State {
+        require self.down.len() > 0;
+        let f = self.down.head();
+        let s = Self { ..self, down: self.down.tail() };
+        match f {
+            Snapshot { live, answered } => Self { ..s, loaded: true, shown: live, seen: answered },
+            Started { turn } => Self { ..s, shown: Some(Live { turn, seq: 0 }) },
+            Changed { turn, seq } => {
+                if s.follows(turn, seq) {
+                    Self { ..s, shown: Some(Live { turn, seq }) }
+                } else {
+                    Self { ..s, asked: true }
+                }
+            }
+            Ended { turn } => {
+                let shown = match s.shown { None => None, Some(l) => if l.turn == turn { None } else { s.shown } };
+                Self { ..s, shown, seen: s.seen | {turn} }
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any t: Turn { self.start(t) },
+            self.change(),
+            self.end(),
+            self.read_snapshot(),
+            self.send_snapshot(),
+            self.hear(),
+        }
+    }
+
+    fn settled(self) -> Bool {
+        self.loaded && self.down.len() == 0 && self.reading == None && !self.asked
+    }
+
+    // A tab that heard everything shows what the agent has: the same turn at
+    // the same point, and every answer.
+    fn agrees(self) -> Bool {
+        self.settled() ==> (self.shown == self.running && self.seen == self.answered)
+    }
+
+    // A tab with frames left to hear, or a snapshot on its way, catches up.
+    fn catches_up() -> Temporal {
+        leads_to(|s: State| !s.settled(), |s: State| s.settled())
+    }
+}
+
+model turn {
+    type Turn = {a, b};
+    const STEPS = 2;
+    const ATOMIC_SNAPSHOT = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::agrees];
+    properties = [State::catches_up];
+    // Frames arrive and snapshots go out. Turns may stop changing.
+    fairness = [
+        weakly_fair(|s: State| s.hear()),
+        weakly_fair(|s: State| s.read_snapshot()),
+        weakly_fair(|s: State| s.send_snapshot()),
+        weakly_fair(|s: State| s.end()),
+    ];
+    deadlock = false;
+}
+
+// A turn starts or ends while the snapshot reads. The tab hides the new turn,
+// or shows the ended one as running, with no answer, until another frame.
+model stale_snapshot {
+    ..turn;
+    const ATOMIC_SNAPSHOT = false;
+    properties = [];
+    expect = invariant(State::agrees);
+}

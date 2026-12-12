@@ -35,6 +35,16 @@ export class WebLive extends Context.Service<
   WebLive,
   {
     send(socket: WebSocket, frame: ServerFrame): Effect.Effect<void>;
+    /**
+     * Sends what `read` builds, read again until no broadcast lands while it
+     * reads: a frame broadcast in between would reach the socket first, and
+     * the older state would then replace it.
+     */
+    sendFresh<E>(
+      socket: WebSocket,
+      place: string,
+      read: Effect.Effect<ServerFrame, E>,
+    ): Effect.Effect<void, E>;
     broadcast(place: string, frame: ServerFrame): Effect.Effect<void>;
     turn(place: string): Effect.Effect<LiveTurn | undefined>;
     /** Starts showing a turn; a turn the place already shows starts over. */
@@ -54,18 +64,36 @@ export class WebLive extends Context.Service<
     Effect.gen(function* () {
       const socketsOf = yield* WebSockets;
       const turns = new Map<string, LiveTurn>();
+      /** How many frames each place broadcast, so a snapshot knows it read a still state. */
+      const broadcasts = new Map<string, number>();
 
       const send = (socket: WebSocket, frame: ServerFrame) =>
         Effect.sync(() => sendText(socket, encode(frame)));
 
+      const sendFresh = <E>(
+        socket: WebSocket,
+        place: string,
+        read: Effect.Effect<ServerFrame, E>,
+      ): Effect.Effect<void, E> =>
+        Effect.gen(function* () {
+          for (;;) {
+            const before = broadcasts.get(place) ?? 0;
+            const frame = yield* read;
+            // The check and the send run with nothing between them.
+            if ((broadcasts.get(place) ?? 0) === before) return sendText(socket, encode(frame));
+          }
+        });
+
       const broadcast = (place: string, frame: ServerFrame) =>
         Effect.sync(() => {
+          broadcasts.set(place, (broadcasts.get(place) ?? 0) + 1);
           const text = encode(frame);
           for (const socket of socketsOf(place)) sendText(socket, text);
         });
 
       return WebLive.of({
         send,
+        sendFresh,
         broadcast,
         turn: (place) => Effect.sync(() => turns.get(place)),
         startTurn: (place, view) =>
