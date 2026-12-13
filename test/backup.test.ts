@@ -1,10 +1,11 @@
 import { Store, sqliteStore } from "@mizook/memory";
-import { Arbitrary, ConfigProvider, Effect, Exit, Layer, Schema } from "effect";
+import { Arbitrary, ConfigProvider, Effect, Exit, Layer, Schema, Stream } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { Sql, type SqlDriver } from "../src/sql.ts";
 import { Artifacts } from "../src/artifacts.ts";
-import { Backup, MAX_ARCHIVED_MEMORY_BYTES } from "../src/backup.ts";
+import { Backup } from "../src/backup.ts";
+import { BlobError } from "../src/errors.ts";
 import { Blobs } from "../src/blobs.ts";
 import { Settings } from "../src/config.ts";
 import { fakeSelf } from "./fake-host.ts";
@@ -46,6 +47,20 @@ const channel = (blobs: Layer.Layer<Blobs>) => {
     Layer.provide(fakeSelf),
   );
 };
+
+const archiveBytes = Effect.flatMap(Backup, (backup) =>
+  Stream.runCollect(backup.archive).pipe(
+    Effect.map((chunks) => {
+      const whole = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+      let at = 0;
+      for (const chunk of chunks) {
+        whole.set(chunk, at);
+        at += chunk.length;
+      }
+      return whole;
+    }),
+  ),
+);
 
 const int = (minimum: number, maximum: number) =>
   Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
@@ -179,7 +194,7 @@ property(
               yield* artifacts.data.set(a.name, key, JSON.stringify(value));
           }
           return {
-            tar: yield* (yield* Backup).tar,
+            tar: yield* archiveBytes,
             snapshot: yield* store.snapshot,
             intents: (yield* intents.list).map((intent) => ({ ...intent, id: 0 })),
           };
@@ -282,26 +297,67 @@ property(
   { runs: 30 },
 );
 
-test("a memory too large to archive is refused without crashing, and the next backup waits a day", () =>
+test("a memory larger than a page backs up a page at a time and restores whole", () =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const ctx = yield* Layer.build(channel(Blobs.memory));
+        const blobs = yield* Layer.build(Blobs.memory).pipe(
+          Effect.map((c) => Layer.succeedContext(c)),
+        );
+        const source = yield* Layer.build(channel(blobs));
+        const original = yield* Effect.gen(function* () {
+          const store = yield* Store;
+          const backup = yield* Backup;
+          for (let i = 0; i < 451; i++)
+            yield* store.appendMessage({
+              i,
+              kind: i % 2 === 0 ? "user" : "agent",
+              text: `message ${i} ${"é".repeat(i % 7)}`,
+              size: 0,
+              date: new Date(START + i * 60_000).toISOString(),
+            });
+          for (let l = 0; l < 3; l++)
+            for (let i = 0; i < 150; i++)
+              yield* store.putNode({ l, i, text: `node ${l}:${i}`, size: 0 });
+          yield* backup.backupIfDue(START);
+          expect(yield* backup.backupIfDue(START + DAY)).toBe(true);
+          return yield* store.snapshot;
+        }).pipe(Effect.provide(source));
+
+        const target = yield* Layer.build(channel(blobs));
+        yield* Effect.gen(function* () {
+          const [key] = yield* (yield* Blobs).list("backup/");
+          const saved = yield* (yield* Blobs).get(key!);
+          yield* (yield* Backup).restoreTar(saved!.body);
+          const restored = yield* (yield* Store).snapshot;
+          expect(restored.messages).toEqual(original.messages);
+          expect(restored.nodes).toEqual(original.nodes);
+        }).pipe(Effect.provide(target));
+      }),
+    ),
+  ));
+
+test("a backup that cannot be uploaded waits a day before the next try", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const failingUploads = Layer.effect(
+          Blobs,
+          Effect.map(Blobs, (blobs) =>
+            Blobs.of({
+              ...blobs,
+              putStream: () => Effect.fail(new BlobError({ operation: "put", cause: "down" })),
+            }),
+          ),
+        ).pipe(Layer.provide(Blobs.memory));
+        const ctx = yield* Layer.build(channel(failingUploads));
         yield* Effect.gen(function* () {
           const backup = yield* Backup;
-          const store = yield* Store;
-          yield* store.appendMessage({
-            i: 0,
-            kind: "echo",
-            text: "x",
-            size: MAX_ARCHIVED_MEMORY_BYTES + 1,
-            date: new Date(START).toISOString(),
-          });
           yield* backup.backupIfDue(START);
           const failed = yield* Effect.exit(backup.backupIfDue(START + DAY));
           expect(Exit.isFailure(failed)).toBe(true);
           expect(yield* backup.nextBackupAt).toBe(START + 2 * DAY);
-          expect(yield* (yield* Blobs).list("backup/")).toEqual([]);
+          expect(yield* backup.backupIfDue(START + DAY + 1)).toBe(false);
         }).pipe(Effect.provide(ctx));
       }),
     ),

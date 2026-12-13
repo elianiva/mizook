@@ -1,5 +1,11 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Exit, Layer, Stream } from "effect";
 import { BlobError } from "./errors.ts";
+
+/**
+ * Every part of a streamed upload but the last has this size: R2 takes at least 5 MiB a part and
+ * the same size for all but the last.
+ */
+export const UPLOAD_PART_BYTES = 8 * 1024 * 1024;
 
 export interface Blob {
   readonly body: Uint8Array;
@@ -20,6 +26,12 @@ export class Blobs extends Context.Service<
       body: string | Uint8Array,
       options?: PutOptions,
     ): Effect.Effect<void, BlobError>;
+    /** Uploads `body` as it comes, holding one part of it at a time instead of the whole. */
+    putStream<E>(
+      key: string,
+      body: Stream.Stream<Uint8Array, E>,
+      options?: PutOptions,
+    ): Effect.Effect<void, BlobError | E>;
     get(key: string): Effect.Effect<Blob | undefined, BlobError>;
     delete(key: string): Effect.Effect<void, BlobError>;
     list(prefix: string): Effect.Effect<ReadonlyArray<string>, BlobError>;
@@ -39,6 +51,52 @@ export class Blobs extends Context.Service<
                 customMetadata: options?.meta ?? {},
               }),
             ).pipe(Effect.asVoid),
+          putStream: (key, body, options) =>
+            run("start upload", () =>
+              bucket.createMultipartUpload(key, {
+                httpMetadata: { contentType: options?.contentType ?? "application/octet-stream" },
+                customMetadata: options?.meta ?? {},
+              }),
+            ).pipe(
+              Effect.flatMap((upload) => {
+                const uploaded: R2UploadedPart[] = [];
+                let part = new Uint8Array(UPLOAD_PART_BYTES);
+                let filled = 0;
+                const send = (bytes: Uint8Array) =>
+                  run("upload part", () => upload.uploadPart(uploaded.length + 1, bytes)).pipe(
+                    Effect.map((sent) => void uploaded.push(sent)),
+                  );
+                const take = (chunk: Uint8Array) =>
+                  Effect.gen(function* () {
+                    for (let at = 0; at < chunk.length;) {
+                      const n = Math.min(chunk.length - at, UPLOAD_PART_BYTES - filled);
+                      part.set(chunk.subarray(at, at + n), filled);
+                      filled += n;
+                      at += n;
+                      if (filled < UPLOAD_PART_BYTES) continue;
+                      yield* send(part);
+                      part = new Uint8Array(UPLOAD_PART_BYTES);
+                      filled = 0;
+                    }
+                  });
+                return Stream.runForEach(body, take).pipe(
+                  Effect.andThen(
+                    Effect.suspend(() =>
+                      filled > 0 || uploaded.length === 0
+                        ? send(part.slice(0, filled))
+                        : Effect.void,
+                    ),
+                  ),
+                  Effect.andThen(run("finish upload", () => upload.complete(uploaded))),
+                  Effect.onExit((exit) =>
+                    Exit.isSuccess(exit)
+                      ? Effect.void
+                      : run("abort upload", () => upload.abort()).pipe(Effect.ignore),
+                  ),
+                  Effect.asVoid,
+                );
+              }),
+            ),
           get: (key) =>
             run("get", async () => {
               const object = await bucket.get(key);
@@ -78,6 +136,22 @@ export class Blobs extends Context.Service<
             meta: options?.meta ?? {},
           });
         }),
+      putStream: (key, body, options) =>
+        Stream.runCollect(body).pipe(
+          Effect.map((chunks) => {
+            const whole = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+            let at = 0;
+            for (const chunk of chunks) {
+              whole.set(chunk, at);
+              at += chunk.length;
+            }
+            store.set(key, {
+              body: whole,
+              contentType: options?.contentType ?? "application/octet-stream",
+              meta: options?.meta ?? {},
+            });
+          }),
+        ),
       get: (key) => Effect.sync(() => store.get(key)),
       delete: (key) => Effect.sync(() => void store.delete(key)),
       list: (prefix) =>

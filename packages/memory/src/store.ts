@@ -18,8 +18,13 @@ export class Store extends Context.Service<
     readonly nodeSizes: Effect.Effect<Array<{ l: number; i: number; size: number }>, StoreError>;
     readonly loadViews: Effect.Effect<PersistedViews | undefined, StoreError>;
     saveViews(views: PersistedViews): Effect.Effect<void, StoreError>;
-    /** The UTF-8 bytes of every message and node, read without loading them. */
-    readonly byteSize: Effect.Effect<number, StoreError>;
+    /** Up to `limit` messages from index `from` on, in order: the log read a page at a time. */
+    messagesFrom(from: number, limit: number): Effect.Effect<ReadonlyArray<Message>, StoreError>;
+    /** Up to `limit` nodes after `after`, by level and then index: the tree read a page at a time. */
+    nodesAfter(
+      after: { readonly l: number; readonly i: number } | undefined,
+      limit: number,
+    ): Effect.Effect<ReadonlyArray<Node>, StoreError>;
     readonly snapshot: Effect.Effect<Snapshot, StoreError>;
     restore(snapshot: Snapshot): Effect.Effect<void, StoreError>;
   }
@@ -66,9 +71,19 @@ export class Store extends Context.Service<
         Effect.sync(() => {
           views = structuredClone(next);
         }),
-      byteSize: Effect.sync(() =>
-        [...messages, ...nodes.values()].reduce((sum, { size }) => sum + size, 0),
-      ),
+      messagesFrom: (from, limit) =>
+        Effect.sync(() => structuredClone(messages.slice(from, from + limit))),
+      nodesAfter: (after, limit) =>
+        Effect.sync(() =>
+          structuredClone(
+            [...nodes.values()]
+              .filter(
+                (n) => after === undefined || n.l > after.l || (n.l === after.l && n.i > after.i),
+              )
+              .sort((a, b) => a.l - b.l || a.i - b.i)
+              .slice(0, limit),
+          ),
+        ),
       snapshot: Effect.sync(() => ({
         messages: structuredClone(messages),
         nodes: structuredClone([...nodes.values()]),

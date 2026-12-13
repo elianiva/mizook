@@ -35,6 +35,38 @@ const nulTerminatedOctal = (value: number, width: number) =>
 const paddingToBlockBoundary = (byteLength: number) =>
   new Uint8Array((TAR_BLOCK_BYTES - (byteLength % TAR_BLOCK_BYTES)) % TAR_BLOCK_BYTES);
 
+/** The end of an archive, after its last entry. */
+export const tarEnd = (): Uint8Array => new Uint8Array(TAR_BLOCK_BYTES * END_OF_ARCHIVE_BLOCKS);
+
+/** One file of an archive: its header, its body, and the padding to the next block. */
+export const tarEntry = (
+  name: string,
+  content: string | Uint8Array,
+  mtime: number,
+): Effect.Effect<ReadonlyArray<Uint8Array>, ArchiveError> =>
+  Effect.gen(function* () {
+    const body = typeof content === "string" ? encoder.encode(content) : content;
+    if (encoder.encode(name).length > USTAR_MAX_NAME_BYTES) {
+      return yield* new ArchiveError({ reason: `name too long for tar: ${name}` });
+    }
+    const header = new Uint8Array(TAR_BLOCK_BYTES);
+    const { mode, ownerId, groupId, size, modifiedSeconds, checksum, typeFlag, magic, version } =
+      USTAR_HEADER;
+    writeAt(header, USTAR_HEADER.name.offset, name);
+    writeAt(header, mode.offset, nulTerminatedOctal(REGULAR_FILE_MODE, mode.width));
+    writeAt(header, ownerId.offset, nulTerminatedOctal(0, ownerId.width));
+    writeAt(header, groupId.offset, nulTerminatedOctal(0, groupId.width));
+    writeAt(header, size.offset, nulTerminatedOctal(body.length, size.width));
+    writeAt(header, modifiedSeconds.offset, nulTerminatedOctal(mtime, modifiedSeconds.width));
+    writeAt(header, checksum.offset, CHECKSUM_PLACEHOLDER);
+    writeAt(header, typeFlag.offset, REGULAR_FILE_TYPE_FLAG);
+    writeAt(header, magic.offset, "ustar\0");
+    writeAt(header, version.offset, "00");
+    const headerByteSum = header.reduce((a, b) => a + b, 0);
+    writeAt(header, checksum.offset, `${headerByteSum.toString(8).padStart(6, "0")}\0 `);
+    return [header, body, paddingToBlockBoundary(body.length)];
+  });
+
 export const packTar = (
   files: Readonly<Record<string, string | Uint8Array>>,
   mtime = Math.floor(Date.now() / 1000),
@@ -42,28 +74,9 @@ export const packTar = (
   Effect.gen(function* () {
     const parts: Uint8Array[] = [];
     for (const [name, content] of Object.entries(files)) {
-      const body = typeof content === "string" ? encoder.encode(content) : content;
-      if (encoder.encode(name).length > USTAR_MAX_NAME_BYTES) {
-        return yield* new ArchiveError({ reason: `name too long for tar: ${name}` });
-      }
-      const header = new Uint8Array(TAR_BLOCK_BYTES);
-      const { mode, ownerId, groupId, size, modifiedSeconds, checksum, typeFlag, magic, version } =
-        USTAR_HEADER;
-      writeAt(header, USTAR_HEADER.name.offset, name);
-      writeAt(header, mode.offset, nulTerminatedOctal(REGULAR_FILE_MODE, mode.width));
-      writeAt(header, ownerId.offset, nulTerminatedOctal(0, ownerId.width));
-      writeAt(header, groupId.offset, nulTerminatedOctal(0, groupId.width));
-      writeAt(header, size.offset, nulTerminatedOctal(body.length, size.width));
-      writeAt(header, modifiedSeconds.offset, nulTerminatedOctal(mtime, modifiedSeconds.width));
-      writeAt(header, checksum.offset, CHECKSUM_PLACEHOLDER);
-      writeAt(header, typeFlag.offset, REGULAR_FILE_TYPE_FLAG);
-      writeAt(header, magic.offset, "ustar\0");
-      writeAt(header, version.offset, "00");
-      const headerByteSum = header.reduce((a, b) => a + b, 0);
-      writeAt(header, checksum.offset, `${headerByteSum.toString(8).padStart(6, "0")}\0 `);
-      parts.push(header, body, paddingToBlockBoundary(body.length));
+      parts.push(...(yield* tarEntry(name, content, mtime)));
     }
-    parts.push(new Uint8Array(TAR_BLOCK_BYTES * END_OF_ARCHIVE_BLOCKS));
+    parts.push(tarEnd());
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
     for (const part of parts) {

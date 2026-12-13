@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { ArchiveError } from "./errors.ts";
 import { last } from "./tree.ts";
-import type { Node, Snapshot } from "./types.ts";
+import type { Message, Node, PersistedViews, Snapshot } from "./types.ts";
 
 const MessageLine = Schema.Struct({
   i: Schema.Finite,
@@ -34,6 +34,26 @@ const VIEWS_FILE = "view.json";
 const ISO_DAY_LENGTH = "YYYY-MM-DD".length;
 
 const isoDay = (isoTimestamp: string) => isoTimestamp.slice(0, ISO_DAY_LENGTH);
+
+const jsonLines = (items: ReadonlyArray<unknown>) =>
+  items.map((item) => `${JSON.stringify(item)}\n`).join("");
+const pageName = (n: number) => String(n).padStart(10, "0");
+
+/**
+ * The archive files of a log, tree, and views read a page at a time, so no one holds them whole.
+ * `fromFiles` reads every file under the log's and the tree's directory, whatever its name.
+ */
+export const pageFiles = {
+  messages: (page: ReadonlyArray<Message>): [string, string] => [
+    `${MESSAGES_DIR}${pageName(page[0]?.i ?? 0)}.jsonl`,
+    jsonLines(page),
+  ],
+  nodes: (pageIndex: number, page: ReadonlyArray<Node>): [string, string] => [
+    `${NODES_DIR}${pageName(pageIndex)}.jsonl`,
+    jsonLines(page),
+  ],
+  views: (views: PersistedViews): [string, string] => [VIEWS_FILE, JSON.stringify(views)],
+};
 
 export const toFiles = (snapshot: Snapshot): Files => {
   const files: Record<string, string> = {};

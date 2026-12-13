@@ -1,5 +1,5 @@
-import { ArchiveError, fromFiles, Store, toFiles, type StoreError } from "@mizook/memory";
-import { Context, Effect, Layer, Schema } from "effect";
+import { fromFiles, pageFiles, Store, type ArchiveError, type StoreError } from "@mizook/memory";
+import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
 import { Artifacts } from "./artifacts.ts";
 import { Blobs } from "./blobs.ts";
 import { Settings } from "./config.ts";
@@ -9,7 +9,7 @@ import { Policies } from "./policies.ts";
 import { Skills } from "./skills.ts";
 import { Self } from "./host.ts";
 import { State } from "./state.ts";
-import { packTar, unpackTar } from "./tar.ts";
+import { tarEnd, tarEntry, unpackTar } from "./tar.ts";
 
 export type BackupError = ArchiveError | BlobError | StateError | StoreError | ToolError;
 
@@ -17,11 +17,8 @@ const BACKUPS_KEPT = 14;
 const HOUR_MS = 3_600_000;
 const BACKUP_INTERVAL_MS = 24 * HOUR_MS;
 const EXPORT_LINK_LIFETIME_MS = HOUR_MS;
-/**
- * The archive is built whole in memory, several copies deep, inside the object's 128 MB. Past this
- * much memory text, building it would reset the object, so it is refused instead.
- */
-export const MAX_ARCHIVED_MEMORY_BYTES = 16 * 1024 * 1024;
+/** Memory rows read at once while writing an archive. */
+const MEMORY_PAGE = 200;
 
 const SettingsFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const DataFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
@@ -73,7 +70,7 @@ const token = () => {
 export class Backup extends Context.Service<
   Backup,
   {
-    readonly tar: Effect.Effect<Uint8Array, BackupError>;
+    readonly archive: Stream.Stream<Uint8Array, BackupError>;
     readonly exportLink: Effect.Effect<string, BackupError>;
     backupIfDue(now: number): Effect.Effect<boolean, BackupError>;
     readonly nextBackupAt: Effect.Effect<number | undefined, StateError>;
@@ -94,13 +91,9 @@ export class Backup extends Context.Service<
       const self = yield* Self;
       const agentDurableObjectName = self.doName;
 
-      const tar = Effect.gen(function* () {
-        const memoryBytes = yield* store.byteSize;
-        if (memoryBytes > MAX_ARCHIVED_MEMORY_BYTES)
-          return yield* new ArchiveError({
-            reason: `memory holds ${memoryBytes} bytes, more than the ${MAX_ARCHIVED_MEMORY_BYTES} an archive built in memory can hold`,
-          });
-        const files: Record<string, string | Uint8Array> = { ...toFiles(yield* store.snapshot) };
+      /** Everything but memory, which is small enough to read whole: settings, skills, and the rest. */
+      const smallFiles = Effect.gen(function* () {
+        const files: Record<string, string | Uint8Array> = {};
         files["skills.json"] = yield* Schema.encodeEffect(SkillsFile)(
           (yield* skills.list).map(({ name, description, body, pinned }) => ({
             name,
@@ -143,12 +136,64 @@ export class Backup extends Context.Service<
             ).pipe(Effect.orDie);
           }
         }
-        return yield* packTar(files);
+        return Object.entries(files);
+      });
+
+      /**
+       * The archive as it is written: memory a page at a time, then the small files. The object
+       * holds one page and one upload part at a time, however large its memory grows.
+       */
+      const archive: Stream.Stream<Uint8Array, BackupError> = Stream.suspend(() => {
+        const mtime = Math.floor(Date.now() / 1000);
+        const messages = Stream.paginate(0, (from: number) =>
+          store
+            .messagesFrom(from, MEMORY_PAGE)
+            .pipe(
+              Effect.map(
+                (page) =>
+                  [
+                    page.length === 0 ? [] : [pageFiles.messages(page)],
+                    page.length < MEMORY_PAGE ? Option.none() : Option.some(from + page.length),
+                  ] as const,
+              ),
+            ),
+        );
+        const firstNodes: { after: { l: number; i: number } | undefined; index: number } = {
+          after: undefined,
+          index: 0,
+        };
+        const nodes = Stream.paginate(firstNodes, ({ after, index }) =>
+          store.nodesAfter(after, MEMORY_PAGE).pipe(
+            Effect.map((page) => {
+              const lastNode = page.at(-1);
+              return [
+                lastNode === undefined ? [] : [pageFiles.nodes(index, page)],
+                lastNode === undefined || page.length < MEMORY_PAGE
+                  ? Option.none()
+                  : Option.some({ after: { l: lastNode.l, i: lastNode.i }, index: index + 1 }),
+              ] as const;
+            }),
+          ),
+        );
+        const views = Stream.fromEffect(store.loadViews).pipe(
+          Stream.flatMap((saved) =>
+            saved === undefined ? Stream.empty : Stream.make(pageFiles.views(saved)),
+          ),
+        );
+        const small = Stream.fromEffect(smallFiles).pipe(Stream.flattenIterable);
+        return messages.pipe(
+          Stream.concat(nodes),
+          Stream.concat(views),
+          Stream.concat(small),
+          Stream.mapEffect(([name, content]) => tarEntry(name, content, mtime)),
+          Stream.flattenIterable,
+          Stream.concat(Stream.make(tarEnd())),
+        );
       });
 
       const exportLink = Effect.gen(function* () {
         const key = token();
-        yield* blobs.put(`x/${key}`, yield* tar, {
+        yield* blobs.putStream(`x/${key}`, archive, {
           contentType: "application/x-tar",
           meta: {
             expires: String(Date.now() + EXPORT_LINK_LIFETIME_MS),
@@ -169,15 +214,13 @@ export class Backup extends Context.Service<
             return false;
           }
           if (now < scheduledAt) return false;
-          // Booked before the archive is built: one that cannot be built, even one that runs the
-          // object out of memory, then costs one backup a day instead of every wake.
+          // Booked before the archive is written: one that cannot be written then costs one backup
+          // a day instead of every wake.
           yield* scheduleNextBackup();
-          yield* blobs.put(
+          yield* blobs.putStream(
             `backup/${agentDurableObjectName}/${new Date(now).toISOString()}.tar`,
-            yield* tar,
-            {
-              contentType: "application/x-tar",
-            },
+            archive,
+            { contentType: "application/x-tar" },
           );
           const backupsOldestFirst = yield* blobs.list(`backup/${agentDurableObjectName}/`);
           const expiredCount = Math.max(0, backupsOldestFirst.length - BACKUPS_KEPT);
@@ -188,7 +231,7 @@ export class Backup extends Context.Service<
         });
 
       return Backup.of({
-        tar,
+        archive,
         exportLink,
         backupIfDue,
         nextBackupAt: Effect.map(state.meta("next_backup"), (v) =>

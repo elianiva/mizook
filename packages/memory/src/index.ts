@@ -1,6 +1,6 @@
 export { makeCompactor, type Compactor, type CompactorDeps } from "./compactor.ts";
 export * from "./constants.ts";
-export { fromFiles, toFiles, type Files } from "./archive.ts";
+export { fromFiles, pageFiles, toFiles, type Files } from "./archive.ts";
 export { ArchiveError, CompletionError, StoreError, ZoomError } from "./errors.ts";
 export { Memory, type MemoryConfig, type MemoryStats, type TurnInput } from "./memory.ts";
 export { systemPrompt, type PromptOptions } from "./prompts.ts";

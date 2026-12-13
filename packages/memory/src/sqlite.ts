@@ -159,16 +159,25 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
           )[0];
           return row && (JSON.parse(row.json) as PersistedViews);
         }),
-        byteSize: run(
-          "byteSize",
-          async () =>
+        messagesFrom: (from, limit) =>
+          run("messagesFrom", async () =>
             (
-              await sql.all<{ n: number }>(
-                `SELECT (SELECT COALESCE(SUM(size), 0) FROM mem_messages)
-                      + (SELECT COALESCE(SUM(size), 0) FROM mem_nodes) AS n`,
+              await sql.all<Omit<Message, "kind"> & { kind: string }>(
+                `SELECT i, kind, text, size, date FROM mem_messages WHERE i >= ? ORDER BY i LIMIT ?`,
+                from,
+                limit,
               )
-            )[0]?.n ?? 0,
-        ),
+            ).map((row) => ({ ...row, kind: row.kind as Kind }) satisfies Message),
+          ),
+        nodesAfter: (after, limit) =>
+          run("nodesAfter", () =>
+            sql.all<Node>(
+              `SELECT l, i, text, size FROM mem_nodes WHERE (l, i) > (?, ?) ORDER BY l, i LIMIT ?`,
+              after?.l ?? -1,
+              after?.i ?? -1,
+              limit,
+            ),
+          ),
         snapshot: run("snapshot", async () => {
           const messages = (
             await sql.all<Omit<Message, "kind"> & { kind: string }>(
