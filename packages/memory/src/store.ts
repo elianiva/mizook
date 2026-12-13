@@ -18,6 +18,8 @@ export class Store extends Context.Service<
     readonly nodeSizes: Effect.Effect<Array<{ l: number; i: number; size: number }>, StoreError>;
     readonly loadViews: Effect.Effect<PersistedViews | undefined, StoreError>;
     saveViews(views: PersistedViews): Effect.Effect<void, StoreError>;
+    /** The UTF-8 bytes of every message and node, read without loading them. */
+    readonly byteSize: Effect.Effect<number, StoreError>;
     readonly snapshot: Effect.Effect<Snapshot, StoreError>;
     restore(snapshot: Snapshot): Effect.Effect<void, StoreError>;
   }
@@ -64,6 +66,9 @@ export class Store extends Context.Service<
         Effect.sync(() => {
           views = structuredClone(next);
         }),
+      byteSize: Effect.sync(() =>
+        [...messages, ...nodes.values()].reduce((sum, { size }) => sum + size, 0),
+      ),
       snapshot: Effect.sync(() => ({
         messages: structuredClone(messages),
         nodes: structuredClone([...nodes.values()]),

@@ -159,6 +159,16 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
           )[0];
           return row && (JSON.parse(row.json) as PersistedViews);
         }),
+        byteSize: run(
+          "byteSize",
+          async () =>
+            (
+              await sql.all<{ n: number }>(
+                `SELECT (SELECT COALESCE(SUM(size), 0) FROM mem_messages)
+                      + (SELECT COALESCE(SUM(size), 0) FROM mem_nodes) AS n`,
+              )
+            )[0]?.n ?? 0,
+        ),
         snapshot: run("snapshot", async () => {
           const messages = (
             await sql.all<Omit<Message, "kind"> & { kind: string }>(

@@ -1,4 +1,4 @@
-import { fromFiles, Store, toFiles, type ArchiveError, type StoreError } from "@mizook/memory";
+import { ArchiveError, fromFiles, Store, toFiles, type StoreError } from "@mizook/memory";
 import { Context, Effect, Layer, Schema } from "effect";
 import { Artifacts } from "./artifacts.ts";
 import { Blobs } from "./blobs.ts";
@@ -17,6 +17,11 @@ const BACKUPS_KEPT = 14;
 const HOUR_MS = 3_600_000;
 const BACKUP_INTERVAL_MS = 24 * HOUR_MS;
 const EXPORT_LINK_LIFETIME_MS = HOUR_MS;
+/**
+ * The archive is built whole in memory, several copies deep, inside the object's 128 MB. Past this
+ * much memory text, building it would reset the object, so it is refused instead.
+ */
+export const MAX_ARCHIVED_MEMORY_BYTES = 16 * 1024 * 1024;
 
 const SettingsFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const DataFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
@@ -90,6 +95,11 @@ export class Backup extends Context.Service<
       const agentDurableObjectName = self.doName;
 
       const tar = Effect.gen(function* () {
+        const memoryBytes = yield* store.byteSize;
+        if (memoryBytes > MAX_ARCHIVED_MEMORY_BYTES)
+          return yield* new ArchiveError({
+            reason: `memory holds ${memoryBytes} bytes, more than the ${MAX_ARCHIVED_MEMORY_BYTES} an archive built in memory can hold`,
+          });
         const files: Record<string, string | Uint8Array> = { ...toFiles(yield* store.snapshot) };
         files["skills.json"] = yield* Schema.encodeEffect(SkillsFile)(
           (yield* skills.list).map(({ name, description, body, pinned }) => ({
@@ -159,6 +169,9 @@ export class Backup extends Context.Service<
             return false;
           }
           if (now < scheduledAt) return false;
+          // Booked before the archive is built: one that cannot be built, even one that runs the
+          // object out of memory, then costs one backup a day instead of every wake.
+          yield* scheduleNextBackup();
           yield* blobs.put(
             `backup/${agentDurableObjectName}/${new Date(now).toISOString()}.tar`,
             yield* tar,
@@ -171,7 +184,6 @@ export class Backup extends Context.Service<
           for (const expired of backupsOldestFirst.slice(0, expiredCount)) {
             yield* blobs.delete(expired);
           }
-          yield* scheduleNextBackup();
           return true;
         });
 

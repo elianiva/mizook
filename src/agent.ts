@@ -430,7 +430,6 @@ export class Agent extends Context.Service<
           last?.status === "done" ? "done" : last?.reason === "aborted" ? "stopped" : "failed";
         let message: ChatMessage | undefined;
         if (!turn.logged) {
-          yield* logTranscript(chatId, entries);
           if (shown !== undefined) {
             // The web showed the reply as it was written, so its one message is that text.
             const text = replyText(entries);
@@ -456,6 +455,13 @@ export class Agent extends Context.Service<
               );
           }
           yield* state.putTurn({ ...turn, logged: true });
+          // Marked first: a recovery that runs `finish` again must not log the transcript again.
+          // A log that fails halfway loses the rest of this turn from memory instead.
+          yield* logTranscript(chatId, entries).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("logging a turn's transcript failed", cause),
+            ),
+          );
         }
         if (shown !== undefined) yield* webLive.endTurn(chatId, turnId, outcome, message);
         turnInputs.delete(conversation.id);

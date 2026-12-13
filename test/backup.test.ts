@@ -1,10 +1,10 @@
 import { Store, sqliteStore } from "@mizook/memory";
 import { Arbitrary, ConfigProvider, Effect, Exit, Layer, Schema } from "effect";
 import { DatabaseSync } from "node:sqlite";
-import { expect } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { Sql, type SqlDriver } from "../src/sql.ts";
 import { Artifacts } from "../src/artifacts.ts";
-import { Backup } from "../src/backup.ts";
+import { Backup, MAX_ARCHIVED_MEMORY_BYTES } from "../src/backup.ts";
 import { Blobs } from "../src/blobs.ts";
 import { Settings } from "../src/config.ts";
 import { fakeSelf } from "./fake-host.ts";
@@ -281,3 +281,28 @@ property(
     ),
   { runs: 30 },
 );
+
+test("a memory too large to archive is refused without crashing, and the next backup waits a day", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ctx = yield* Layer.build(channel(Blobs.memory));
+        yield* Effect.gen(function* () {
+          const backup = yield* Backup;
+          const store = yield* Store;
+          yield* store.appendMessage({
+            i: 0,
+            kind: "echo",
+            text: "x",
+            size: MAX_ARCHIVED_MEMORY_BYTES + 1,
+            date: new Date(START).toISOString(),
+          });
+          yield* backup.backupIfDue(START);
+          const failed = yield* Effect.exit(backup.backupIfDue(START + DAY));
+          expect(Exit.isFailure(failed)).toBe(true);
+          expect(yield* backup.nextBackupAt).toBe(START + 2 * DAY);
+          expect(yield* (yield* Blobs).list("backup/")).toEqual([]);
+        }).pipe(Effect.provide(ctx));
+      }),
+    ),
+  ));
