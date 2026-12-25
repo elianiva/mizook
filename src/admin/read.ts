@@ -11,14 +11,7 @@ import {
   type ViewLine,
 } from "@mizook/admin-api";
 import type { SqlDriver } from "../sql.ts";
-import { Effect, Option, Schema } from "effect";
-
-const rowsOrEmpty = <T>(sql: SqlDriver, text: string, ...params: unknown[]): Promise<T[]> =>
-  Effect.runPromise(
-    Effect.tryPromise(async () => sql.all<T>(text, ...params)).pipe(
-      Effect.orElseSucceed((): T[] => []),
-    ),
-  );
+import { Option, Schema } from "effect";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -26,12 +19,11 @@ const MESSAGE_PREVIEW_CHARS = 600;
 const DAILY_SPEND_DAYS = 14;
 
 const count = async (sql: SqlDriver, table: string) =>
-  (await rowsOrEmpty<{ n: number }>(sql, `SELECT COUNT(*) AS n FROM ${table}`))[0]?.n ?? 0;
+  (await sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))[0]?.n ?? 0;
 
 const spentSince = async (sql: SqlDriver, since: number) =>
   (
-    await rowsOrEmpty<{ total: number | null }>(
-      sql,
+    await sql.all<{ total: number | null }>(
       `SELECT SUM(cost) AS total FROM app_usage WHERE at >= ?`,
       since,
     )
@@ -40,8 +32,7 @@ const spentSince = async (sql: SqlDriver, since: number) =>
 const SCHEDULE_COUNT_FILLED_IN_BY_WORKER = 0;
 
 const dailySpend = async (sql: SqlDriver, now: number) => {
-  const found = await rowsOrEmpty<{ day: string; cost: number }>(
-    sql,
+  const found = await sql.all<{ day: string; cost: number }>(
     `SELECT strftime('%Y-%m-%d', at / 1000, 'unixepoch') AS day, SUM(cost) AS cost
      FROM app_usage WHERE at >= ? GROUP BY day`,
     now - DAILY_SPEND_DAYS * DAY,
@@ -54,10 +45,9 @@ const dailySpend = async (sql: SqlDriver, now: number) => {
 };
 
 export const overview = async (sql: SqlDriver, now: number): Promise<Overview> => {
-  const views = (await rowsOrEmpty<{ json: string }>(sql, `SELECT json FROM mem_views`))[0]?.json;
+  const views = (await sql.all<{ json: string }>(`SELECT json FROM mem_views`))[0]?.json;
   const lines = views ? (JSON.parse(views) as { chat: { lines: unknown[] } }).chat.lines.length : 0;
-  const settings = await rowsOrEmpty<{ key: string; value: string }>(
-    sql,
+  const settings = await sql.all<{ key: string; value: string }>(
     `SELECT key, value FROM app_meta WHERE key GLOB 'setting:*'`,
   );
   return {
@@ -71,14 +61,10 @@ export const overview = async (sql: SqlDriver, now: number): Promise<Overview> =
     },
     settings: Object.fromEntries(settings.map((s) => [s.key.slice("setting:".length), s.value])),
     turns: (
-      await rowsOrEmpty<{ chat_id: string; text: string }>(
-        sql,
-        `SELECT chat_id, text FROM app_turns`,
-      )
+      await sql.all<{ chat_id: string; text: string }>(`SELECT chat_id, text FROM app_turns`)
     ).map((t) => ({ chatId: t.chat_id, text: t.text.slice(0, MESSAGE_PREVIEW_CHARS) })),
     approvals: (
-      await rowsOrEmpty<{ id: number; summary: string; posted: number }>(
-        sql,
+      await sql.all<{ id: number; summary: string; posted: number }>(
         `SELECT id, summary, posted FROM app_approvals ORDER BY id`,
       )
     ).map((a) => ({ id: a.id, summary: a.summary, posted: a.posted === 1 })),
@@ -106,14 +92,13 @@ export const messages = async (
     where.push("i < ?");
     params.push(options.before);
   }
-  const found = await rowsOrEmpty<{
+  const found = await sql.all<{
     i: number;
     kind: string;
     text: string;
     size: number;
     date: string;
   }>(
-    sql,
     `SELECT i, kind, substr(text, 1, ${MESSAGE_PREVIEW_CHARS + 1}) AS text, size, date FROM mem_messages
      ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY i DESC LIMIT ?`,
     ...params,
@@ -127,24 +112,18 @@ export const messages = async (
 };
 
 export const message = async (sql: SqlDriver, i: number): Promise<Entry | undefined> =>
-  (
-    await rowsOrEmpty<Entry>(
-      sql,
-      `SELECT i, kind, text, size, date FROM mem_messages WHERE i = ?`,
-      i,
-    )
-  )[0];
+  (await sql.all<Entry>(`SELECT i, kind, text, size, date FROM mem_messages WHERE i = ?`, i))[0];
 
 export const memoryView = async (sql: SqlDriver): Promise<ViewLine[]> => {
-  const json = (await rowsOrEmpty<{ json: string }>(sql, `SELECT json FROM mem_views`))[0]?.json;
+  const json = (await sql.all<{ json: string }>(`SELECT json FROM mem_views`))[0]?.json;
   if (!json) return [];
   const lines = (JSON.parse(json) as { chat: { lines: Array<[number, number]> } }).chat.lines;
-  const nodes = await rowsOrEmpty<{
+  const nodes = await sql.all<{
     l: number;
     i: number;
     text: string;
     size: number;
-  }>(sql, `SELECT n.l, n.i, n.text, n.size FROM mem_nodes n`);
+  }>(`SELECT n.l, n.i, n.text, n.size FROM mem_nodes n`);
   const byKey = new Map(nodes.map((n) => [`${n.l}:${n.i}`, n]));
   return lines.map(([l, i]) => {
     const node = byKey.get(`${l}:${i}`);
@@ -164,7 +143,7 @@ const TOOL_NAME_SQL = "substr(text, 1, instr(text || ' ', ' ') - 1)";
 export const usage = async (sql: SqlDriver, days: number, now: number): Promise<UsageReport> => {
   const since = now - days * DAY;
   const byDay = (
-    await rowsOrEmpty<{
+    await sql.all<{
       day: string;
       cost: number;
       calls: number;
@@ -172,20 +151,18 @@ export const usage = async (sql: SqlDriver, days: number, now: number): Promise<
       output: number;
       cache_read: number;
     }>(
-      sql,
       `SELECT strftime('%Y-%m-%d', at / 1000, 'unixepoch') AS day, SUM(cost) AS cost, COUNT(*) AS calls,
               SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cache_read
        FROM app_usage WHERE at >= ? GROUP BY day ORDER BY day`,
       since,
     )
   ).map(({ cache_read, ...rest }) => ({ ...rest, cacheRead: cache_read }));
-  const byTool = await rowsOrEmpty<{ tool: string; calls: number }>(
-    sql,
+  const byTool = await sql.all<{ tool: string; calls: number }>(
     `SELECT ${TOOL_NAME_SQL} AS tool, COUNT(*) AS calls
      FROM mem_messages WHERE kind = 'tool' AND date >= ? GROUP BY tool ORDER BY calls DESC LIMIT 12`,
     new Date(since).toISOString(),
   );
-  const byModel = await rowsOrEmpty<{
+  const byModel = await sql.all<{
     model: string;
     cost: number;
     calls: number;
@@ -193,14 +170,12 @@ export const usage = async (sql: SqlDriver, days: number, now: number): Promise<
     output: number;
     cache_read: number;
   }>(
-    sql,
     `SELECT model, SUM(cost) AS cost, COUNT(*) AS calls, SUM(input) AS input, SUM(output) AS output,
             SUM(cache_read) AS cache_read
      FROM app_usage WHERE at >= ? GROUP BY model ORDER BY cost DESC`,
     since,
   );
-  const byKind = await rowsOrEmpty<{ kind: string; cost: number; calls: number }>(
-    sql,
+  const byKind = await sql.all<{ kind: string; cost: number; calls: number }>(
     `SELECT kind, SUM(cost) AS cost, COUNT(*) AS calls FROM app_usage WHERE at >= ?
      GROUP BY kind ORDER BY cost DESC`,
     since,
@@ -215,7 +190,7 @@ export const usage = async (sql: SqlDriver, days: number, now: number): Promise<
 
 export const skills = async (sql: SqlDriver): Promise<SkillRow[]> =>
   (
-    await rowsOrEmpty<{
+    await sql.all<{
       name: string;
       description: string;
       body: string;
@@ -224,7 +199,6 @@ export const skills = async (sql: SqlDriver): Promise<SkillRow[]> =>
       used_at: number | null;
       updated: number;
     }>(
-      sql,
       `SELECT name, description, body, pinned, use_count, used_at, updated FROM app_skills ORDER BY name`,
     )
   ).map((skill) => ({
@@ -249,7 +223,7 @@ const triggersOf = (json: string): string[] =>
 
 export const intents = async (sql: SqlDriver): Promise<IntentRow[]> =>
   (
-    await rowsOrEmpty<{
+    await sql.all<{
       id: number;
       description: string;
       triggers: string;
@@ -258,11 +232,8 @@ export const intents = async (sql: SqlDriver): Promise<IntentRow[]> =>
       max_fires: number;
       cooldown: number;
       expires: number;
-    }>(
-      sql,
-      `SELECT id, description, triggers, state, fire_count, max_fires, cooldown, expires
-       FROM app_intents ORDER BY id`,
-    )
+    }>(`SELECT id, description, triggers, state, fire_count, max_fires, cooldown, expires
+       FROM app_intents ORDER BY id`)
   ).map((intent) => ({
     id: intent.id,
     description: intent.description,
@@ -275,15 +246,15 @@ export const intents = async (sql: SqlDriver): Promise<IntentRow[]> =>
   }));
 
 export const policies = async (sql: SqlDriver): Promise<PolicyRow[]> =>
-  rowsOrEmpty<PolicyRow>(sql, `SELECT id, match, decision FROM app_policies ORDER BY id`);
+  sql.all<PolicyRow>(`SELECT id, match, decision FROM app_policies ORDER BY id`);
 
 export const audit = async (sql: SqlDriver): Promise<AuditRow[]> =>
   (
-    await rowsOrEmpty<{
+    await sql.all<{
       at: number;
       who: string;
       action: string;
       target: number;
       ok: number;
-    }>(sql, `SELECT at, who, action, target, ok FROM app_audit ORDER BY at DESC LIMIT 100`)
+    }>(`SELECT at, who, action, target, ok FROM app_audit ORDER BY at DESC LIMIT 100`)
   ).map((r) => ({ ...r, ok: r.ok === 1 }));

@@ -13,6 +13,7 @@ import {
   skills,
   usage,
 } from "../src/admin/read.ts";
+import { DASHBOARD_TABLES } from "./dashboard-tables.ts";
 import { property } from "./property.ts";
 
 const DAY = 86_400_000;
@@ -32,6 +33,7 @@ const join = (parts: ReadonlyArray<string>) => parts.join("");
 
 const setup = () => {
   const db = new DatabaseSync(":memory:");
+  db.exec(DASHBOARD_TABLES);
   const sql = {
     all: <T>(query: string, ...params: unknown[]) =>
       db.prepare(query).all(...(params as never[])) as T[],
@@ -54,7 +56,7 @@ const dayOf = (epochMs: number) => {
 const now = int(1_700_000_000_000, 1_900_000_000_000);
 
 property(
-  "a channel with no tables yet reads as empty for every page",
+  "an agent with nothing stored reads as empty for every page",
   Arbitrary.all({ now, days: int(1, 90), limit: int(0, 50) }),
   io(async ({ now, days, limit }) => {
     const { sql } = setup();
@@ -122,9 +124,6 @@ property(
   }),
   io(async ({ rows, kind, q, before, limit, order }) => {
     const { db, sql } = setup();
-    db.exec(
-      `CREATE TABLE mem_messages (i INTEGER PRIMARY KEY, kind TEXT, text TEXT, size INTEGER, date TEXT)`,
-    );
     const add = db.prepare(`INSERT INTO mem_messages VALUES (?, ?, ?, ?, ?)`);
     for (const r of shuffled(rows, order)) add.run(r.i, r.kind, r.text, r.size, "2026-01-01");
     const expected = rows
@@ -164,8 +163,6 @@ property(
   }),
   io(async ({ nodes, lines }) => {
     const { db, sql } = setup();
-    db.exec(`CREATE TABLE mem_nodes (l INTEGER, i INTEGER, text TEXT, size INTEGER, PRIMARY KEY (l, i));
-      CREATE TABLE mem_views (id INTEGER PRIMARY KEY, json TEXT)`);
     const stored = new Map<string, { text: string; size: number }>();
     const add = db.prepare(`INSERT OR IGNORE INTO mem_nodes VALUES (?, ?, ?, ?)`);
     for (const n of nodes) {
@@ -235,9 +232,6 @@ property(
   ),
   io(async ({ days, now, rows }) => {
     const { db, sql } = setup();
-    db.exec(
-      `CREATE TABLE app_usage (at INTEGER, kind TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cost REAL)`,
-    );
     const since = now - days * DAY;
     const add = db.prepare(`INSERT INTO app_usage VALUES (?, ?, ?, ?, ?, ?, ?)`);
     const placed = rows.map((r) => ({ ...r, at: since + r.offset }));
@@ -312,9 +306,6 @@ property(
   }),
   io(async ({ now, days, calls }) => {
     const { db, sql } = setup();
-    db.exec(
-      `CREATE TABLE mem_messages (i INTEGER PRIMARY KEY, kind TEXT, text TEXT, size INTEGER, date TEXT)`,
-    );
     const since = now - days * DAY;
     const add = db.prepare(`INSERT INTO mem_messages VALUES (?, ?, ?, 1, ?)`);
     const placed = calls.map((c, i) => ({ ...c, i, at: since + c.ageDays }));
@@ -353,9 +344,6 @@ property(
   }),
   io(async ({ entries, order }) => {
     const { db, sql } = setup();
-    db.exec(
-      `CREATE TABLE app_audit (at INTEGER, who TEXT, action TEXT, target INTEGER, ok INTEGER)`,
-    );
     let at = 0;
     const timed = entries.map((e) => ({ ...e, at: (at += e.gap) }));
     const log = db.prepare(`INSERT INTO app_audit VALUES (?, ?, ?, ?, ?)`);
@@ -395,9 +383,6 @@ property(
   }),
   io(async ({ rows, order }) => {
     const { db, sql } = setup();
-    db.exec(`CREATE TABLE app_skills (
-      name TEXT PRIMARY KEY, description TEXT, body TEXT, created INTEGER, updated INTEGER,
-      used_at INTEGER, use_count INTEGER, pinned INTEGER)`);
     const unique = [...new Map(rows.map((r) => [r.name, r])).values()];
     const add = db.prepare(`INSERT INTO app_skills VALUES (?, ?, ?, 0, ?, ?, ?, ?)`);
     for (const r of shuffled(unique, order))
@@ -465,9 +450,6 @@ property(
   }),
   io(async ({ rows, order }) => {
     const { db, sql } = setup();
-    db.exec(`CREATE TABLE app_intents (
-      id INTEGER PRIMARY KEY, description TEXT, triggers TEXT, created INTEGER, expires INTEGER,
-      cooldown INTEGER, max_fires INTEGER, fire_count INTEGER, last_fired INTEGER, state TEXT)`);
     const unique = [...new Map(rows.map((r) => [r.id, r])).values()];
     const add = db.prepare(`INSERT INTO app_intents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const r of shuffled(unique, order))
@@ -516,9 +498,6 @@ property(
   }),
   io(async ({ rows, order }) => {
     const { db, sql } = setup();
-    db.exec(
-      `CREATE TABLE app_policies (id INTEGER PRIMARY KEY, match TEXT, decision TEXT, created INTEGER)`,
-    );
     const unique = [...new Map(rows.map((r) => [r.id, r])).values()];
     const add = db.prepare(`INSERT INTO app_policies VALUES (?, ?, ?, 0)`);
     for (const r of shuffled(unique, order)) add.run(r.id, r.match, r.decision);
@@ -553,9 +532,6 @@ property(
   }),
   io(async ({ now, rows }) => {
     const { db, sql } = setup();
-    db.exec(
-      `CREATE TABLE app_usage (at INTEGER, kind TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cost REAL)`,
-    );
     const add = db.prepare(`INSERT INTO app_usage VALUES (?, 'turn', 'm', 1, 1, 1, ?)`);
     const placed = rows.map((r) => ({ at: now - r.ago, cost: r.cost }));
     for (const r of placed) add.run(r.at, r.cost);
@@ -601,11 +577,6 @@ property(
   }),
   io(async ({ messageCount, nodeCount, meta, turns, approvals }) => {
     const { db, sql } = setup();
-    db.exec(`CREATE TABLE mem_messages (i INTEGER PRIMARY KEY, kind TEXT, text TEXT, size INTEGER, date TEXT);
-      CREATE TABLE mem_nodes (l INTEGER, i INTEGER, text TEXT, size INTEGER, PRIMARY KEY (l, i));
-      CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT);
-      CREATE TABLE app_turns (chat_id TEXT, text TEXT);
-      CREATE TABLE app_approvals (id INTEGER PRIMARY KEY, summary TEXT, posted INTEGER)`);
     for (let i = 0; i < messageCount; i++)
       db.prepare(`INSERT INTO mem_messages VALUES (?, 'user', 'x', 1, '')`).run(i);
     for (let i = 0; i < nodeCount; i++)
@@ -679,21 +650,6 @@ property(
   }),
   io(async (w) => {
     const { db, sql } = setup();
-    db.exec(`CREATE TABLE mem_messages (i INTEGER PRIMARY KEY, kind TEXT, text TEXT, size INTEGER, date TEXT);
-      CREATE TABLE mem_nodes (l INTEGER, i INTEGER, text TEXT, size INTEGER, PRIMARY KEY (l, i));
-      CREATE TABLE mem_views (id INTEGER PRIMARY KEY, json TEXT);
-      CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT);
-      CREATE TABLE app_turns (chat_id TEXT, text TEXT);
-      CREATE TABLE app_approvals (id INTEGER PRIMARY KEY, summary TEXT, posted INTEGER);
-      CREATE TABLE app_usage (at INTEGER, kind TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cost REAL);
-      CREATE TABLE app_skills (
-        name TEXT PRIMARY KEY, description TEXT, body TEXT, created INTEGER, updated INTEGER,
-        used_at INTEGER, use_count INTEGER, pinned INTEGER);
-      CREATE TABLE app_intents (
-        id INTEGER PRIMARY KEY, description TEXT, triggers TEXT, created INTEGER, expires INTEGER,
-        cooldown INTEGER, max_fires INTEGER, fire_count INTEGER, last_fired INTEGER, state TEXT);
-      CREATE TABLE app_policies (id INTEGER PRIMARY KEY, match TEXT, decision TEXT, created INTEGER);
-      CREATE TABLE app_audit (at INTEGER, who TEXT, action TEXT, target INTEGER, ok INTEGER)`);
     for (const m of w.log)
       db.prepare(`INSERT INTO mem_messages VALUES (?, ?, ?, ?, ?)`).run(
         m.i,

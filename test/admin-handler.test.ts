@@ -5,6 +5,7 @@ import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { handleAdmin } from "../src/admin/handler.ts";
 import { overview } from "../src/admin/read.ts";
 import type { Env } from "../src/env.ts";
+import { DASHBOARD_TABLES } from "./dashboard-tables.ts";
 import { property } from "./property.ts";
 
 const TEAM = "me.cloudflareaccess.com";
@@ -808,6 +809,7 @@ property(
   ),
   async ({ list, chosen, automations, settings, rules }) => {
     const db = new DatabaseSync(":memory:");
+    db.exec(DASHBOARD_TABLES);
     const sql = {
       all: <T>(query: string, ...params: unknown[]) =>
         db.prepare(query).all(...(params as never[])) as T[],
