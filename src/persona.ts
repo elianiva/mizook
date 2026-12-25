@@ -29,7 +29,8 @@ Prose rules, for everything you write, including pages, reports and documents:
 
 /**
  * The same voice as PERSONA, written for a full-page chat instead of texting.
- * PERSONA must stay byte-for-byte what the Telegram default uses.
+ * A `.replace` whose quoted text no longer matches PERSONA silently does nothing,
+ * so change both together.
  */
 export const WEB_PERSONA = PERSONA.replace(
   "You text like a person: short, direct, a bit irreverent, warm underneath without announcing it.",
