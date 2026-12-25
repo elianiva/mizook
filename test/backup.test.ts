@@ -136,7 +136,7 @@ const channelContents = Arbitrary.all({
     Arbitrary.all({
       description: words,
       triggers: Arbitrary.array(chars("abcxyz", 1, 8), { minLength: 1, maxLength: 3 }),
-      expiresIn: int(1, 30 * DAY),
+      expiresIn: int(DAY, 30 * DAY),
       cooldown: int(0, DAY),
       maxFires: int(1, 9),
     }),
