@@ -1,10 +1,16 @@
 import { Arbitrary, Effect, Exit, Schema } from "effect";
 import { spawnSync } from "node:child_process";
 import { expect } from "vite-plus/test";
-import { packTar, unpackTar } from "../src/tar.ts";
+import { tarEnd, tarEntry, unpackTar } from "../src/tar.ts";
 import { property } from "./property.ts";
 
 const encoder = new TextEncoder();
+
+/** An archive as a backup writes it: each file's entry, then the end. */
+const packTar = (files: Record<string, string | Uint8Array>, mtime: number) =>
+  Effect.forEach(Object.entries(files), ([name, content]) => tarEntry(name, content, mtime)).pipe(
+    Effect.map((entries) => new Uint8Array(Buffer.concat([...entries.flat(), tarEnd()]))),
+  );
 
 const int = (minimum: number, maximum: number) =>
   Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));

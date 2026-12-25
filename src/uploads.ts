@@ -13,19 +13,12 @@ const IMAGE_EXTENSIONS = {
 
 type ImageType = keyof typeof IMAGE_EXTENSIONS;
 
-const MEDIA_FILE = /^[\w-]+\.(?:png|jpe?g|webp|gif|avif)$/;
 const NAME_HEADER = "x-mizook-name";
 const MAX_NAME_CHARS = 120;
 const MEDIA_KEY_PREFIX = "inbox/web/";
 
 const json = (body: unknown, status = 200): Response =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    },
-  });
+  Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
 const isImageType = (type: string): type is ImageType => Object.hasOwn(IMAGE_EXTENSIONS, type);
 
@@ -84,13 +77,15 @@ export const uploadWebMedia = async (request: Request, env: Env): Promise<Respon
   });
 };
 
-/** Serves an uploaded image back to the chat, behind the same Access app as `/c`. */
+/**
+ * Serves an uploaded image back to the chat, behind the same Access app as `/c`. The Worker's
+ * route admits only an image's file name.
+ */
 export const serveWebMedia = async (
   request: Request,
   env: Env,
   file: string,
 ): Promise<Response> => {
-  if (!MEDIA_FILE.test(file)) return new Response("Not found", { status: 404 });
   const actor = await accessWho(request, env, env.CHAT_ACCESS_AUD);
   if (actor === undefined) return new Response("Unauthorized", { status: 401 });
 

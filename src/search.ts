@@ -111,12 +111,12 @@ export const searchWith = (
     Effect.fail(new WebError({ url: "search", reason: "no search provider answered" })),
   );
 
-const DEFAULT_SEARCH_RESULT_COUNT = 6;
+const SEARCH_RESULT_COUNT = 6;
 
 export class Web extends Context.Service<
   Web,
   {
-    search(query: string, limit?: number): Effect.Effect<string, WebError>;
+    search(query: string): Effect.Effect<string, WebError>;
     fetch(url: string): Effect.Effect<Page, WebError>;
   }
 >()("mizook/Web") {
@@ -131,8 +131,8 @@ export class Web extends Context.Service<
         return provider && key !== "" ? [{ provider, key }] : [];
       });
       return Web.of({
-        search: (query, limit = DEFAULT_SEARCH_RESULT_COUNT) =>
-          searchWith(configuredProvidersWithKeys, query, limit).pipe(
+        search: (query) =>
+          searchWith(configuredProvidersWithKeys, query, SEARCH_RESULT_COUNT).pipe(
             Effect.provideService(HttpClient.HttpClient, http),
             Effect.map((results) =>
               results.length === 0

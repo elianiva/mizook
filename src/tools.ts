@@ -76,7 +76,8 @@ export const toolPaths: ReadonlyArray<string> = [
 /** Every tool `Handlers` runs by name: the program tools, Executor's, and send_to_user. */
 export const handledTools = [...programTools, executorTool, sendToUser];
 
-const toolsTheModelCallsDirectly = [
+/** The tools the model calls directly. */
+export const agentTools: Tool[] = [
   {
     name: sendToUser.name,
     description: sendToUser.description,
@@ -88,9 +89,7 @@ const toolsTheModelCallsDirectly = [
       "Run a JavaScript program that calls your tools. The # Tools section lists them; search(query) gives a tool's full signature. Returns the program's return value and logs, or its error.",
     parameters: jsonSchemaForPiAi(ExecuteArgs),
   },
-] as const;
-
-export const agentTools: Tool[] = toolsTheModelCallsDirectly.map((spec) => ({ ...spec }));
+];
 
 export const askTools: Tool[] = [
   { name: "zoom", description: ZOOM_DESCRIPTION, parameters: jsonSchemaForPiAi(ZoomArgs) },

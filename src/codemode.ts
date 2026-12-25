@@ -2,9 +2,7 @@ import { CodeMode, Tool, toolError } from "@opencode/codemode";
 import { clipToolOutput } from "@mizook/memory";
 import { Effect, Schema } from "effect";
 import { executorSpecs } from "./policy-tools.ts";
-import { programTools, toolPaths } from "./tools.ts";
-
-export { toolPaths };
+import { programTools } from "./tools.ts";
 
 export type Call = (
   name: string,

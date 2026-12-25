@@ -67,25 +67,6 @@ export const tarEntry = (
     return [header, body, paddingToBlockBoundary(body.length)];
   });
 
-export const packTar = (
-  files: Readonly<Record<string, string | Uint8Array>>,
-  mtime = Math.floor(Date.now() / 1000),
-): Effect.Effect<Uint8Array, ArchiveError> =>
-  Effect.gen(function* () {
-    const parts: Uint8Array[] = [];
-    for (const [name, content] of Object.entries(files)) {
-      parts.push(...(yield* tarEntry(name, content, mtime)));
-    }
-    parts.push(tarEnd());
-    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-    let at = 0;
-    for (const part of parts) {
-      out.set(part, at);
-      at += part.length;
-    }
-    return out;
-  });
-
 const readField = (header: Uint8Array, field: { offset: number; width: number }) =>
   decoder.decode(header.subarray(field.offset, field.offset + field.width)).replace(/\0.*$/s, "");
 

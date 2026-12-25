@@ -4,15 +4,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { Settings } from "./config.ts";
 import { ExecutorError } from "./errors.ts";
 
-export const EXECUTOR_TOOLS = [
-  "skills",
-  "search",
-  "describe",
-  "call",
-  "execute",
-  "resume",
-] as const;
-
 const Rpc = Schema.Struct({
   result: Schema.optionalKey(Schema.Unknown),
   error: Schema.optionalKey(Schema.Struct({ message: Schema.String })),

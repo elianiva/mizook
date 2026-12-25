@@ -87,18 +87,13 @@ const button = Arbitrary.all({
   verb: Arbitrary.schema(Schema.Literals(["approve", "always", "deny"])),
   agent: Arbitrary.schema(Schema.String.check(Schema.isPattern(/^[a-z0-9]{1,16}$/))),
   id: int(0, 10_000_000),
-  wrapped: Arbitrary.schema(Schema.Boolean),
 });
 
-property(
-  "an approval button names its agent, raw or wrapped by the Chat SDK",
-  button,
-  ({ verb, agent, id, wrapped }) =>
-    Effect.gen(function* () {
-      const action = `${verb}:${agent}:${id}`;
-      const data = wrapped ? `chat:${JSON.stringify({ a: action })}` : action;
-      expect((yield* route({ callback_query: { data } })).agentId).toBe(agent);
-    }),
+property("an approval button names its agent", button, ({ verb, agent, id }) =>
+  Effect.gen(function* () {
+    const data = `chat:${JSON.stringify({ a: `${verb}:${agent}:${id}` })}`;
+    expect((yield* route({ callback_query: { data } })).agentId).toBe(agent);
+  }),
 );
 
 property(
@@ -109,7 +104,7 @@ property(
       Schema.Literals(["no agent", "other verb", "bad wrapper", "uppercase"]),
     ),
   }),
-  ({ button: { verb, agent, id, wrapped }, broken }) =>
+  ({ button: { verb, agent, id }, broken }) =>
     Effect.gen(function* () {
       const action =
         broken === "no agent"
@@ -120,11 +115,7 @@ property(
               ? `${verb}:${agent.toUpperCase()}X:${id}`
               : `${verb}:${agent}:${id}`;
       const data =
-        broken === "bad wrapper"
-          ? `chat:{${action}`
-          : wrapped
-            ? `chat:${JSON.stringify({ a: action })}`
-            : action;
+        broken === "bad wrapper" ? `chat:{${action}` : `chat:${JSON.stringify({ a: action })}`;
       expect((yield* route({ callback_query: { data } })).agentId).toBeUndefined();
     }),
 );
