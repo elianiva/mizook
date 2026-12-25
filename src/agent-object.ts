@@ -299,7 +299,7 @@ export class AgentObject extends DurableObject<Env> {
       case "artifact":
         return this.runtime.runPromise(
           Artifacts.use((artifacts) => artifacts.source(params.name ?? "")).pipe(
-            Effect.catchCause(() => Effect.undefined),
+            Effect.catchTag("ToolError", () => Effect.undefined),
           ),
         );
       default:
@@ -354,8 +354,11 @@ export class AgentObject extends DurableObject<Env> {
     return done.ok;
   }
 
+  /** Changes or deletes an artifact; false when there is none. */
   async artifact(who: string, name: string, action: string): Promise<boolean> {
-    const ok = await this.runtime.runPromise(
+    const audit = (ok: boolean) =>
+      State.use((state) => state.audit(who, `artifact:${action}:${name}`, 0, ok));
+    return this.runtime.runPromise(
       Artifacts.use((artifacts) =>
         action === "delete"
           ? artifacts.remove(this.doName, name)
@@ -363,12 +366,12 @@ export class AgentObject extends DurableObject<Env> {
               artifacts.setVisibility(name, action === "private" ? "private" : "public"),
               true,
             ),
-      ).pipe(Effect.catchCause(() => Effect.succeed(false))),
+      ).pipe(
+        Effect.catchTag("ToolError", () => Effect.succeed(false)),
+        Effect.tapCause(() => Effect.ignoreCause(audit(false))),
+        Effect.tap(audit),
+      ),
     );
-    await this.runtime.runPromise(
-      State.use((state) => state.audit(who, `artifact:${action}:${name}`, 0, ok)),
-    );
-    return ok;
   }
 
   async publishArtifact(

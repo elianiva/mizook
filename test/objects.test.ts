@@ -18,6 +18,7 @@ vi.mock("../src/admin/access.ts", () => ({
 }));
 
 const { handleAdmin } = await import("../src/admin/handler.ts");
+const { AgentObject } = await import("../src/agent-object.ts");
 const { AutomationsObject } = await import("../src/automations-object.ts");
 const { Hub } = await import("../src/hub.ts");
 
@@ -26,21 +27,43 @@ const durableState = (name: string) => {
   const db = new DatabaseSync(":memory:");
   const exec = (query: string, ...params: unknown[]) => {
     const rows = db.prepare(query).all(...(params as never[]));
-    return { toArray: () => rows, one: () => rows[0], next: () => ({ done: true }) };
+    return {
+      toArray: () => rows,
+      one: () => rows[0],
+      next: () => ({ done: rows.length === 0, value: rows[0] }),
+    };
   };
+  let ready: Promise<unknown> = Promise.resolve();
   return {
+    /** Settles once the object has built its runtime. */
+    ready: () => ready,
     id: { name },
     storage: {
       sql: { exec },
       getAlarm: async () => null,
       setAlarm: async () => {},
       deleteAlarm: async () => {},
+      transaction: async (work: () => Promise<unknown>) => {
+        db.exec("BEGIN");
+        try {
+          const result = await work();
+          db.exec("COMMIT");
+          return result;
+        } catch (cause) {
+          db.exec("ROLLBACK");
+          throw cause;
+        }
+      },
     },
+    blockConcurrencyWhile: (work: () => Promise<unknown>) => (ready = work()),
+    getWebSockets: () => [],
     waitUntil: () => {},
-  } as unknown as DurableObjectState;
+  } as unknown as DurableObjectState & { ready(): Promise<unknown> };
 };
 
 const env = (bindings: object = {}) => bindings as Env;
+
+const SECRETS = { BOT_TOKEN: "1:x", MIZOOK_WEBHOOK_SECRET: "x", OPENCODE_API_KEY: "x" };
 
 const startHub = (state = durableState("hub")) => {
   const agentObject = { destroy: async () => {} };
@@ -93,12 +116,7 @@ const startAutomations = (hubStub: object) => {
   const state = durableState("automations");
   const automations = new AutomationsObject(
     state,
-    env({
-      BOT_TOKEN: "x",
-      MIZOOK_WEBHOOK_SECRET: "x",
-      OPENCODE_API_KEY: "x",
-      Hub: { getByName: () => hubStub },
-    }),
+    env({ ...SECRETS, Hub: { getByName: () => hubStub } }),
   );
   return { automations, sql: state.storage.sql };
 };
@@ -127,3 +145,108 @@ test("the runs page shows a quiet agent's runs behind any number of another agen
   );
   expect(await page.json()).toMatchObject([{ scheduleId: quiet }]);
 });
+
+test("an automation made while the Hub is away fails with that reason, not a missing agent", async () => {
+  const { automations } = startAutomations({
+    agent: async () => Promise.reject(new TypeError("the Hub is away")),
+  });
+  expect(
+    await automations.create(
+      { kind: "webhook" },
+      { kind: "post", agent: "a1", place: "", text: "x" },
+    ),
+  ).toEqual({ ok: false, error: "looking up the agent failed: the Hub is away" });
+});
+
+/** An agent's object over a bucket that answers until `down`. */
+const startAgent = async () => {
+  const state = durableState("agent:a1");
+  const bucket = { down: false };
+  const store = new Map<string, Uint8Array<ArrayBuffer>>();
+  const answer = <A>(value: () => A) =>
+    bucket.down ? Promise.reject(new TypeError("R2 is down")) : Promise.resolve(value());
+  const agent = new AgentObject(
+    state,
+    env({
+      ...SECRETS,
+      TELEGRAM_ALLOWED_USER_IDS: "7",
+      Hub: {
+        getByName: () => ({ agent: async () => undefined, placeName: async () => undefined }),
+      },
+      Files: {
+        put: (key: string, body: Uint8Array<ArrayBuffer>) =>
+          answer(() => void store.set(key, body)),
+        get: (key: string) => answer(() => (store.has(key) ? new Response(store.get(key)) : null)),
+        delete: (key: string) => answer(() => void store.delete(key)),
+        list: () => answer(() => ({ objects: [], truncated: false })),
+      },
+    }),
+  );
+  await state.ready();
+  return { agent, bucket, sql: state.storage.sql };
+};
+
+test("an artifact that is not there reads as absent, and a storage failure fails and is audited", async () => {
+  const { agent, bucket } = await startAgent();
+  expect(await agent.dashboard("artifact", { name: "page" })).toBeUndefined();
+  expect(await agent.artifact("me", "page", "private")).toBe(false);
+  await agent.publishArtifact("me", "page", "hi", "text/plain");
+  bucket.down = true;
+  await expect(agent.dashboard("artifact", { name: "page" })).rejects.toThrow("R2 is down");
+  await expect(agent.artifact("me", "page", "private")).rejects.toThrow("R2 is down");
+  const audit = (await agent.dashboard("audit", {})) as ReadonlyArray<{
+    action: string;
+    ok: boolean;
+  }>;
+  expect(audit.filter((row) => row.action === "artifact:private:page")).toMatchObject([
+    { ok: false },
+    { ok: false },
+  ]);
+});
+
+test("a Telegram file that cannot be downloaded reaches the agent as a missing file", async () => {
+  const telegram = (method: string) =>
+    method === "getFile"
+      ? { ok: false, error_code: 400, description: "file is too big" }
+      : { ok: true, result: { id: 1, is_bot: true, first_name: "b", username: "mizook" } };
+  // Only Telegram answers. The turn then waits on the model, after it logged the message.
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    return url.hostname === "api.telegram.org"
+      ? Promise.resolve(Response.json(telegram(url.pathname.split("/").at(-1)!)))
+      : new Promise(() => {});
+  });
+  const { agent, sql } = await startAgent();
+  const response = await agent.fetch(
+    new Request("https://mzk.test/telegram/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": SECRETS.MIZOOK_WEBHOOK_SECRET,
+      },
+      body: JSON.stringify({
+        update_id: 1,
+        message: {
+          message_id: 5,
+          date: 1,
+          chat: { id: 7, type: "private", first_name: "Me" },
+          from: { id: 7, is_bot: false, first_name: "Me" },
+          document: {
+            file_id: "f",
+            file_unique_id: "u",
+            file_name: "notes.pdf",
+            mime_type: "application/pdf",
+            file_size: 9,
+          },
+        },
+      }),
+    }),
+  );
+  expect(response.status).toBe(200);
+  const said = () =>
+    sql.exec<{ text: string }>(`SELECT text FROM mem_messages WHERE kind = 'user'`).toArray();
+  await vi.waitFor(() => expect(said()).toHaveLength(1), { timeout: 5_000 });
+  expect(said()[0]!.text).toBe(
+    "[in DM] [attached file: notes.pdf, application/pdf, 9 bytes, key inbox/telegram:7/7:5-notes.pdf] (missing)",
+  );
+}, 10_000);

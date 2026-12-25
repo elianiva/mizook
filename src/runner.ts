@@ -15,7 +15,7 @@ const MAX_RUN_OUTPUT_CHARS = 4_000;
 export class Targets extends Context.Service<
   Targets,
   {
-    agentExists(agent: string): Effect.Effect<boolean>;
+    agentExists(agent: string): Effect.Effect<boolean, ActionError>;
     turn(
       agent: string,
       place: string,

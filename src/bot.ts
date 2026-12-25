@@ -316,11 +316,14 @@ export class Bot extends Context.Service<
           yield* postApprovalCards(threadId);
           if (isWebPlace(threadId)) {
             if (renameFrom !== undefined) {
-              const title = yield* agent
-                .title(chatId)
-                .pipe(Effect.catchCause(() => Effect.succeed("")));
-              if (title !== "")
-                yield* webChat.autoTitle(threadId, title, renameFrom).pipe(Effect.ignore);
+              yield* agent.title(chatId).pipe(
+                Effect.flatMap((title) =>
+                  title === "" ? Effect.void : webChat.autoTitle(threadId, title, renameFrom),
+                ),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("naming a web thread failed", cause),
+                ),
+              );
             }
           }
           return reply;
@@ -365,36 +368,30 @@ export class Bot extends Context.Service<
         }
         yield* reactWithReceipt(thread.id, message.id);
         const typed = message.text.trim();
-        const notesOfFilesKeptInBlobStore: string[] = [];
+        const notesOfFiles: string[] = [];
         for (const file of message.attachments) {
+          const name = (file.name ?? `${file.type}-${message.id}`).replaceAll(/[^\w.-]/g, "_");
+          const key = `inbox/${thread.id.replaceAll(/[^\w:-]/g, "_")}/${message.id}-${name}`;
+          const contentType = file.mimeType ?? "application/octet-stream";
+          // A photo sent as a file, uncompressed, is still an image the model can see.
+          const kind = contentType.startsWith("image/") ? "image" : file.type;
           const bytes = yield* Effect.tryPromise(async () => {
             const data = file.data ?? (await file.fetchData?.());
             if (data === undefined) return undefined;
             return new Uint8Array(data instanceof Blob ? await data.arrayBuffer() : data);
-          }).pipe(Effect.orElseSucceed(() => undefined));
-          if (bytes === undefined) continue;
-          const name = (file.name ?? `${file.type}-${message.id}`).replaceAll(/[^\w.-]/g, "_");
-          const key = `inbox/${thread.id.replaceAll(/[^\w:-]/g, "_")}/${message.id}-${name}`;
-          const stored = yield* blobs
-            .put(key, bytes, { contentType: file.mimeType ?? "application/octet-stream" })
-            .pipe(
-              Effect.as(true),
-              Effect.orElseSucceed(() => false),
-            );
-          if (stored) {
-            const contentType = file.mimeType ?? "application/octet-stream";
-            // A photo sent as a file, uncompressed, is still an image the model can see.
-            const fileKind = contentType.startsWith("image/") ? "image" : file.type || "file";
-            notesOfFilesKeptInBlobStore.push(
-              yield* attachmentNote({
-                key,
-                name,
-                contentType,
-                kind: fileKind,
-                bytes,
-              }),
-            );
-          }
+          }).pipe(
+            Effect.tap((bytes) =>
+              bytes === undefined ? Effect.void : blobs.put(key, bytes, { contentType }),
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning(`keeping ${key} failed`, error).pipe(Effect.as(undefined)),
+            ),
+          );
+          notesOfFiles.push(
+            bytes === undefined
+              ? `${plainAttachmentNote({ key, name, contentType, kind, size: file.size ?? 0 })} (missing)`
+              : yield* attachmentNote({ key, name, contentType, kind, bytes }),
+          );
         }
         const replied = message.replyTo;
         const quotedSoAgentSeesWhatIsAnswered = replied
@@ -404,7 +401,7 @@ export class Bot extends Context.Service<
                 : clipToolOutput(replied.text.trim(), MAX_QUOTED_CHARS)
             }]`
           : "";
-        const joined = [quotedSoAgentSeesWhatIsAnswered, typed, ...notesOfFilesKeptInBlobStore]
+        const joined = [quotedSoAgentSeesWhatIsAnswered, typed, ...notesOfFiles]
           .filter((part) => part !== "")
           .join("\n");
         if (joined === "") return;

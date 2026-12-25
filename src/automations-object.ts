@@ -38,10 +38,10 @@ export class AutomationsObject extends DurableObject<Env> {
       });
     const targets = Targets.of({
       agentExists: (id) =>
-        Effect.tryPromise(() => hub().agent(id)).pipe(
-          Effect.map((found) => found !== undefined),
-          Effect.orElseSucceed(() => false),
-        ),
+        Effect.tryPromise({
+          try: () => hub().agent(id),
+          catch: failed("looking up the agent failed"),
+        }).pipe(Effect.map((found) => found !== undefined)),
       turn: (id, place, text, requestId) =>
         Effect.tryPromise({
           try: () => agent(id).runTurn(place, text, requestId),
