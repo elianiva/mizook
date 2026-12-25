@@ -10,7 +10,7 @@ import { Message } from "../message.ts";
 import type { Model } from "../model.ts";
 import { type AgentForm, agentFormReady, AGENT_SLUG } from "../forms.ts";
 import { type H, remote, skeletonView } from "../view/common.ts";
-import { agentField } from "./agent-editor.ts";
+import { agentInput, agentTextarea } from "./agent-editor.ts";
 import { mono, ui as shared } from "../ui.ts";
 
 const ui = {
@@ -92,41 +92,6 @@ const ui = {
   }),
 };
 
-const managerText = (key: string, label: string, value: string, h: H, placeholder: string): Html =>
-  agentField(
-    label,
-    h.input([
-      h.Class(`${ui.input} ${ui.fullWidth}`),
-      h.Type("text"),
-      h.AriaLabel(label),
-      h.Placeholder(placeholder),
-      h.Value(value),
-      h.OnInput((next) => Message.UpdatedAgentManageField({ key, value: next })),
-    ]),
-    h,
-  );
-
-const managerTextarea = (
-  key: string,
-  label: string,
-  value: string,
-  h: H,
-  placeholder: string,
-  tall = false,
-): Html =>
-  agentField(
-    label,
-    h.textarea([
-      h.Class(ui.textarea),
-      ...(tall ? [h.Style({ minHeight: "200px" })] : []),
-      h.AriaLabel(label),
-      h.Placeholder(placeholder),
-      h.Value(value),
-      h.OnInput((next) => Message.UpdatedAgentManageField({ key, value: next })),
-    ]),
-    h,
-  );
-
 const agentManagerForm = (
   model: Model,
   form: AgentForm,
@@ -145,36 +110,60 @@ const agentManagerForm = (
       h.div(
         [h.Class(ui.form)],
         [
-          managerText("name", "Name", fields["name"] ?? "", h, "Fact-checker"),
-          managerText("slug", "Command", fields["slug"] ?? "", h, "factchecker"),
+          agentInput(
+            "name",
+            "Name",
+            fields["name"] ?? "",
+            h,
+            [h.Placeholder("Fact-checker")],
+            Message.UpdatedAgentManageField,
+          ),
+          agentInput(
+            "slug",
+            "Command",
+            fields["slug"] ?? "",
+            h,
+            [h.Placeholder("factchecker")],
+            Message.UpdatedAgentManageField,
+          ),
           slug !== "" && !AGENT_SLUG.test(slug)
             ? h.p(
                 [h.Class(ui.danger)],
                 ["Lowercase letters, digits and _, 2 to 32, starting with a letter."],
               )
             : h.empty,
-          managerTextarea(
+          agentTextarea(
             "role",
             "Role",
             fields["role"] ?? "",
             h,
             "What this agent is for. Added to its instructions.",
-            true,
+            Message.UpdatedAgentManageField,
+            "200px",
           ),
-          managerText("model", "Model", fields["model"] ?? "", h, "default"),
-          managerTextarea(
+          agentInput(
+            "model",
+            "Model",
+            fields["model"] ?? "",
+            h,
+            [h.Placeholder("default")],
+            Message.UpdatedAgentManageField,
+          ),
+          agentTextarea(
             "persona",
             "Persona",
             fields["persona"] ?? "",
             h,
             "Empty uses the shared persona.",
+            Message.UpdatedAgentManageField,
           ),
-          managerTextarea(
+          agentTextarea(
             "tools",
             "Only these tools",
             fields["tools"] ?? "",
             h,
             "One path or namespace per line, like gmail or executor.search. Empty gives every tool.",
+            Message.UpdatedAgentManageField,
           ),
         ],
       ),

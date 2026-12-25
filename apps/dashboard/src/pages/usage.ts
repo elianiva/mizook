@@ -51,33 +51,36 @@ const ui = {
   }),
 };
 
-const dailySection = (report: UsageReport, h: H): Html =>
-  sectionView(
-    "By day",
-    tableView(
-      [
-        th("Day", h),
-        th("Calls", h, true),
-        th("Input", h, true),
-        th("Output", h, true),
-        th("Cache hit", h, true),
-        th("Cost", h, true),
-      ],
-      Array.map(Array.reverse(report.byDay), (day) =>
-        h.keyed("tr")(
-          day.day,
-          [h.Class(ui.row)],
-          [
-            h.td([h.Class(ui.tdMono)], [day.day]),
-            h.td([h.Class(ui.tdNum)], [count(day.calls)]),
-            h.td([h.Class(ui.tdNum)], [count(day.input)]),
-            h.td([h.Class(ui.tdNum)], [count(day.output)]),
-            h.td([h.Class(ui.tdNum)], [`${percent(day.cacheRead, day.input + day.cacheRead)}%`]),
-            h.td([h.Class(ui.tdNum)], [usd(day.cost)]),
-          ],
-        ),
+type Spend = Omit<UsageReport["byDay"][number], "day">;
+
+const spendTable = <Row extends Spend>(
+  heading: string,
+  rows: ReadonlyArray<Row>,
+  labelOf: (row: Row) => string,
+  h: H,
+): Html =>
+  tableView(
+    [
+      th(heading, h),
+      th("Calls", h, true),
+      th("Input", h, true),
+      th("Output", h, true),
+      th("Cache hit", h, true),
+      th("Cost", h, true),
+    ],
+    Array.map(rows, (row) =>
+      h.keyed("tr")(
+        labelOf(row),
+        [h.Class(ui.row)],
+        [
+          h.td([h.Class(ui.tdMono)], [labelOf(row)]),
+          h.td([h.Class(ui.tdNum)], [count(row.calls)]),
+          h.td([h.Class(ui.tdNum)], [count(row.input)]),
+          h.td([h.Class(ui.tdNum)], [count(row.output)]),
+          h.td([h.Class(ui.tdNum)], [`${percent(row.cacheRead, row.input + row.cacheRead)}%`]),
+          h.td([h.Class(ui.tdNum)], [usd(row.cost)]),
+        ],
       ),
-      h,
     ),
     h,
   );
@@ -146,37 +149,14 @@ export const usageView = (model: Model, channel: string, days: number, h: H): Ht
         h.div(
           [h.Class(ui.stack)],
           [
-            dailySection(report, h),
+            sectionView(
+              "By day",
+              spendTable("Day", Array.reverse(report.byDay), (row) => row.day, h),
+              h,
+            ),
             sectionView(
               "By model",
-              tableView(
-                [
-                  th("Model", h),
-                  th("Calls", h, true),
-                  th("Input", h, true),
-                  th("Output", h, true),
-                  th("Cache hit", h, true),
-                  th("Cost", h, true),
-                ],
-                Array.map(report.byModel, (model_) =>
-                  h.keyed("tr")(
-                    model_.model,
-                    [h.Class(ui.row)],
-                    [
-                      h.td([h.Class(ui.tdMono)], [model_.model]),
-                      h.td([h.Class(ui.tdNum)], [count(model_.calls)]),
-                      h.td([h.Class(ui.tdNum)], [count(model_.input)]),
-                      h.td([h.Class(ui.tdNum)], [count(model_.output)]),
-                      h.td(
-                        [h.Class(ui.tdNum)],
-                        [`${percent(model_.cacheRead, model_.input + model_.cacheRead)}%`],
-                      ),
-                      h.td([h.Class(ui.tdNum)], [usd(model_.cost)]),
-                    ],
-                  ),
-                ),
-                h,
-              ),
+              spendTable("Model", report.byModel, (row) => row.model, h),
               h,
             ),
             h.div(

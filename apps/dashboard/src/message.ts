@@ -3,7 +3,7 @@ import { defineMessageUnion } from "foldkit/message";
 import { UrlRequest } from "foldkit/navigation";
 import { Url } from "foldkit/url";
 
-import { ActionKind, AgentKind, ArtifactAction, SettingKey } from "@mizook/admin-api";
+import { ActionKind, AgentKind, ArtifactAction, NewArtifact, SettingKey } from "@mizook/admin-api";
 import {
   agentsQuery,
   artifactQuery,
@@ -73,12 +73,7 @@ export const Message = defineMessageUnion({
   UpdatedComposer: { field: Schema.Literals(["name", "kind", "content"]), value: Schema.String },
   ClickedPublish: {},
   SucceededPublish: { url: Schema.String },
-  FailedPublish: {
-    reason: Schema.String,
-    name: Schema.String,
-    kind: Schema.String,
-    content: Schema.String,
-  },
+  FailedPublish: { reason: Schema.String, ...NewArtifact.fields },
   FailedSetting: { reason: Schema.String, key: SettingKey, value: Schema.String },
   GotAuditMessage: { message: auditQuery.Message },
   GotRecentMessage: { message: recentQuery.Message },

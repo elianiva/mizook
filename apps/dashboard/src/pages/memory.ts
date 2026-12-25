@@ -6,7 +6,15 @@ import { MESSAGE_KINDS, type ViewLine } from "@mizook/admin-api";
 import { memoryQuery } from "../api.ts";
 import { count, percent } from "../format.ts";
 import type { Model } from "../model.ts";
-import { type H, kindBadge, remote, skeletonView, emptyView, sectionView } from "../view/common.ts";
+import {
+  type H,
+  kindBadge,
+  miniCard,
+  remote,
+  skeletonView,
+  emptyView,
+  sectionView,
+} from "../view/common.ts";
 import { ui as shared } from "../ui.ts";
 
 const ui = {
@@ -193,44 +201,24 @@ const memoryHero = (
       h.div(
         [h.Class(ui.heroSide)],
         [
-          h.div(
-            [h.Class(ui.miniCard)],
-            [
-              h.span([h.Class(ui.statLabel)], ["Summary size"]),
-              h.span([h.Class(ui.miniValue)], [kilobytes(bytes)]),
-              h.div(
-                [h.Class(ui.ratio)],
-                [
-                  h.div([
-                    h.Class(ui.ratioFill),
-                    h.Style({ width: `${Math.min(Math.max(used, 2), 100)}%` }),
-                  ]),
-                ],
-              ),
-              h.span([h.Class(`${ui.muted} ${ui.mono}`)], [`${used}% of the 128 KB view`]),
-            ],
+          miniCard(
+            "Summary size",
+            kilobytes(bytes),
+            `${used}% of the 128 KB view`,
+            h,
+            Math.min(Math.max(used, 2), 100),
           ),
-          h.div(
-            [h.Class(ui.miniCard)],
-            [
-              h.span([h.Class(ui.statLabel)], ["Compression"]),
-              h.span([h.Class(ui.miniValue)], [`${ratio}×`]),
-              h.span(
-                [h.Class(`${ui.muted} ${ui.mono}`)],
-                [`${count(Math.round(bytes / Math.max(rows.length, 1)))} bytes a line on average`],
-              ),
-            ],
+          miniCard(
+            "Compression",
+            `${ratio}×`,
+            `${count(Math.round(bytes / Math.max(rows.length, 1)))} bytes a line on average`,
+            h,
           ),
-          h.div(
-            [h.Class(ui.miniCard)],
-            [
-              h.span([h.Class(ui.statLabel)], ["Widest line"]),
-              h.span([h.Class(ui.miniValue)], [`${count(deepest)} msgs`]),
-              h.span(
-                [h.Class(`${ui.muted} ${ui.mono}`)],
-                [`one summary, ${deepest === 1 ? "nothing merged yet" : "zoom to expand"}`],
-              ),
-            ],
+          miniCard(
+            "Widest line",
+            `${count(deepest)} msgs`,
+            `one summary, ${deepest === 1 ? "nothing merged yet" : "zoom to expand"}`,
+            h,
           ),
         ],
       ),

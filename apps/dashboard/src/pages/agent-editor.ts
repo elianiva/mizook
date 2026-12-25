@@ -1,6 +1,6 @@
 import { Effect, Option, Array, Schema } from "effect";
 import { AsyncData, Command, type Update } from "foldkit";
-import type { Html } from "foldkit/html";
+import type { Attribute, Html } from "foldkit/html";
 import { modifyFields } from "foldkit/struct";
 import { Confirmation, isArmed } from "@mizook/ui/confirmation";
 import {
@@ -21,8 +21,9 @@ import {
   profileQuery,
   skillsQuery,
 } from "../api.ts";
+import { arm } from "../arm.ts";
 import { currentChannel } from "../channel.ts";
-import { OpenAgentForm } from "../forms.ts";
+import { OpenAgentForm, listOf } from "../forms.ts";
 import { Message } from "../message.ts";
 import type { Model } from "../model.ts";
 import { patch, patchKeyed } from "../optimistic.ts";
@@ -42,19 +43,21 @@ export const editorFor = (model: Model, kind: AgentKind): Option.Option<AgentEdi
     editor.kind === kind ? Option.some(editor) : Option.none(),
   );
 
-export const agentField = (label: string, control: Html, h: H): Html =>
+const agentField = (label: string, control: Html, h: H): Html =>
   h.div(
     [h.Class(ui.field)],
     [h.div([h.Class(ui.fieldLabel)], [h.span([h.Class(ui.strong)], [label])]), control, h.empty],
   );
 
-const agentText = (
+type FieldMessage = (field: { readonly key: string; readonly value: string }) => Message;
+
+export const agentInput = (
   key: string,
   label: string,
   value: string,
   h: H,
-  placeholder?: string,
-  disabled = false,
+  attributes: ReadonlyArray<Attribute<Message>>,
+  onField: FieldMessage = Message.UpdatedAgentField,
 ): Html =>
   agentField(
     label,
@@ -62,59 +65,31 @@ const agentText = (
       h.Class(`${ui.input} ${ui.fullWidth}`),
       h.Type("text"),
       h.AriaLabel(label),
-      ...(placeholder === undefined ? [] : [h.Placeholder(placeholder)]),
-      ...(disabled ? [h.Disabled(true)] : []),
+      ...attributes,
       h.Value(value),
-      h.OnInput((next) => Message.UpdatedAgentField({ key, value: next })),
+      h.OnInput((next) => onField({ key, value: next })),
     ]),
     h,
   );
 
-const agentTextarea = (
+export const agentTextarea = (
   key: string,
   label: string,
   value: string,
   h: H,
-  placeholder?: string,
-  tall = false,
+  placeholder: string,
+  onField: FieldMessage = Message.UpdatedAgentField,
+  minHeight?: string,
 ): Html =>
   agentField(
     label,
     h.textarea([
       h.Class(ui.textarea),
-      ...(tall ? [h.Style({ minHeight: "260px" })] : []),
+      ...(minHeight === undefined ? [] : [h.Style({ minHeight })]),
       h.AriaLabel(label),
-      ...(placeholder === undefined ? [] : [h.Placeholder(placeholder)]),
+      h.Placeholder(placeholder),
       h.Value(value),
-      h.OnInput((next) => Message.UpdatedAgentField({ key, value: next })),
-    ]),
-    h,
-  );
-
-const agentNumber = (key: string, label: string, value: string, min: string, h: H): Html =>
-  agentField(
-    label,
-    h.input([
-      h.Class(`${ui.input} ${ui.fullWidth}`),
-      h.Type("number"),
-      h.Min(min),
-      h.Step("1"),
-      h.AriaLabel(label),
-      h.Value(value),
-      h.OnInput((next) => Message.UpdatedAgentField({ key, value: next })),
-    ]),
-    h,
-  );
-
-const agentDate = (key: string, label: string, value: string, h: H): Html =>
-  agentField(
-    label,
-    h.input([
-      h.Class(`${ui.input} ${ui.fullWidth}`),
-      h.Type("date"),
-      h.AriaLabel(label),
-      h.Value(value),
-      h.OnInput((next) => Message.UpdatedAgentField({ key, value: next })),
+      h.OnInput((next) => onField({ key, value: next })),
     ]),
     h,
   );
@@ -188,22 +163,21 @@ export const agentForm = (
         ]
       : editor.kind === "skills"
         ? [
-            agentText(
-              "name",
-              "Name",
-              editor.id || (fields.name ?? ""),
-              h,
-              "weekly-review",
-              editor.id !== "",
-            ),
-            agentText("description", "When to use it", fields.description ?? "", h, "One line."),
+            agentInput("name", "Name", editor.id || (fields.name ?? ""), h, [
+              h.Placeholder("weekly-review"),
+              h.Disabled(editor.id !== ""),
+            ]),
+            agentInput("description", "When to use it", fields.description ?? "", h, [
+              h.Placeholder("One line."),
+            ]),
             agentTextarea(
               "body",
               "Steps",
               fields.body ?? "",
               h,
               "Inputs, steps, output, checks, and what needs approval.",
-              true,
+              Message.UpdatedAgentField,
+              "260px",
             ),
             agentPinned(fields.pinned ?? "0", h),
           ]
@@ -216,13 +190,23 @@ export const agentForm = (
                 h,
                 "An instruction to yourself.",
               ),
-              agentText("triggers", "Triggers", fields.triggers ?? "", h, "launch, rollback"),
-              agentDate("expires", "Expires", fields.expires ?? "", h),
-              agentNumber("maxFires", "Max fires", fields.maxFires ?? "3", "1", h),
-              agentNumber("cooldownHours", "Cooldown hours", fields.cooldownHours ?? "24", "0", h),
+              agentInput("triggers", "Triggers", fields.triggers ?? "", h, [
+                h.Placeholder("launch, rollback"),
+              ]),
+              agentInput("expires", "Expires", fields.expires ?? "", h, [h.Type("date")]),
+              agentInput("maxFires", "Max fires", fields.maxFires ?? "3", h, [
+                h.Type("number"),
+                h.Min("1"),
+                h.Step("1"),
+              ]),
+              agentInput("cooldownHours", "Cooldown hours", fields.cooldownHours ?? "24", h, [
+                h.Type("number"),
+                h.Min("0"),
+                h.Step("1"),
+              ]),
             ]
           : [
-              agentText("match", "Match", fields.match ?? "", h, "gmail.send"),
+              agentInput("match", "Match", fields.match ?? "", h, [h.Placeholder("gmail.send")]),
               agentDecision(fields.decision ?? "ask", h),
             ];
 
@@ -372,12 +356,6 @@ export const openEditor = (model: Model, kind: AgentKind, id: string): UpdateRet
   };
 };
 
-const triggersOf = (text: string): string[] =>
-  text
-    .split(/[\n,]+/)
-    .map((trigger) => trigger.trim())
-    .filter((trigger) => trigger !== "");
-
 const editOf = (editor: AgentEditor): AgentEdit => {
   const fields = editor.fields;
   switch (editor.kind) {
@@ -406,7 +384,7 @@ const editOf = (editor: AgentEditor): AgentEdit => {
         action: "save",
         ...(editor.id === "" ? {} : { id: Number(editor.id) }),
         description: fields.description ?? "",
-        triggers: triggersOf(fields.triggers ?? ""),
+        triggers: listOf(fields.triggers ?? ""),
         expires: Number.isFinite(expires) ? expires : 0,
         maxFires: Number(fields.maxFires ?? ""),
         cooldownHours: Number(fields.cooldownHours ?? ""),
@@ -552,12 +530,7 @@ export const saveEditor = (model: Model): UpdateReturn =>
 export const removeEditorEntry = (model: Model, kind: AgentKind, id: string): UpdateReturn => {
   const key = `agent-remove:${kind}:${id}`;
   if (!isArmed(model.armed, key)) {
-    return {
-      model: modifyFields(model, {
-        armed: () => Confirmation.Armed({ key }),
-        notice: () => Option.none(),
-      }),
-    };
+    return arm(model, key);
   }
   const edit = removalOf(kind, id);
   if (!edit) return { model };

@@ -1,14 +1,15 @@
-import { Array, Record } from "effect";
+import { Array, type Option, Record } from "effect";
 import { AsyncData } from "foldkit";
 import type { HtmlBuilder, Html } from "foldkit/html";
 import { icon } from "@mizook/ui/icon";
 import { isArmed } from "@mizook/ui/confirmation";
-import type { ActionKind } from "@mizook/admin-api";
+import type { ActionKind, LogMessage } from "@mizook/admin-api";
 import type { GlyphName } from "@mizook/design/icons";
 
 import { epochDateTime, localDateTime } from "../format.ts";
 import { Message } from "../message.ts";
 import type { Model } from "../model.ts";
+import { entryRouter } from "../route.ts";
 import { ui } from "../ui.ts";
 
 export type H = HtmlBuilder<Message>;
@@ -111,3 +112,43 @@ export const tableView = (headers: ReadonlyArray<Html>, rows: ReadonlyArray<Html
 
 export const meterColor = (used: number): string =>
   used >= 90 ? "var(--colors-danger)" : used >= 70 ? "var(--colors-warn)" : "var(--colors-ok)";
+
+export const logRowView = (m: LogMessage, channel: Option.Option<string>, h: H): Html =>
+  h.keyed("tr")(
+    String(m.i),
+    [h.Class(ui.row)],
+    [
+      h.td(
+        [h.Class(ui.tdMono)],
+        [h.a([h.Href(entryRouter({ entryId: m.i, channel })), h.Class(ui.link)], [String(m.i)])],
+      ),
+      h.td([h.Class(ui.td)], [kindBadge(m.kind, h)]),
+      h.td([h.Class(ui.td)], [h.div([h.Class(ui.clamp)], [m.cut ? `${m.text} …` : m.text])]),
+      h.td([h.Class(ui.tdFitMono)], [when(Date.parse(m.date), h)]),
+    ],
+  );
+
+/** One figure with a note under it. `barWidth` adds a bar filled to that percentage. */
+export const miniCard = (
+  label: string,
+  value: string,
+  note: string,
+  h: H,
+  barWidth?: number,
+): Html =>
+  h.div(
+    [h.Class(ui.miniCard)],
+    [
+      h.span([h.Class(ui.statLabel)], [label]),
+      h.span([h.Class(ui.miniValue)], [value]),
+      ...(barWidth === undefined
+        ? []
+        : [
+            h.div(
+              [h.Class(ui.ratio)],
+              [h.div([h.Class(ui.ratioFill), h.Style({ width: `${barWidth}%` })])],
+            ),
+          ]),
+      h.span([h.Class(`${ui.muted} ${ui.mono}`)], [note]),
+    ],
+  );

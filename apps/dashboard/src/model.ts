@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Confirmation } from "@mizook/ui/confirmation";
+import { NewArtifact } from "@mizook/admin-api";
 
 import {
   agentsQuery,
@@ -28,12 +29,6 @@ import { AppRoute } from "./route.ts";
 
 const UnsavedSettingInputs = Schema.Record(Schema.String, Schema.String);
 
-const ArtifactBeingWritten = Schema.Struct({
-  name: Schema.String,
-  kind: Schema.Literals(["markdown", "html"]),
-  content: Schema.String,
-});
-
 export const Model = Schema.Struct({
   route: AppRoute,
   channels: channelsQuery.Model,
@@ -58,7 +53,7 @@ export const Model = Schema.Struct({
   editor: OpenAgentForm,
   agentForm: OpenAgentManagerForm,
   drafts: UnsavedSettingInputs,
-  composer: ArtifactBeingWritten,
+  composer: NewArtifact,
   armed: Confirmation,
   nav: NavState,
   notice: Schema.Option(Schema.String),

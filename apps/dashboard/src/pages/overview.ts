@@ -2,17 +2,17 @@ import { css } from "../../styled-system/css";
 import { Option, Array } from "effect";
 import type { Html } from "foldkit/html";
 import { icon } from "@mizook/ui/icon";
-import type { LogMessage, Overview } from "@mizook/admin-api";
+import type { Overview } from "@mizook/admin-api";
 
 import { summaryQuery, overviewQuery, recentQuery } from "../api.ts";
 import { ago, count, usd, percent, until } from "../format.ts";
 import type { Model } from "../model.ts";
-import { entryRouter, overviewRouter, settingsRouter, routeChannel } from "../route.ts";
+import { overviewRouter, settingsRouter, routeChannel } from "../route.ts";
 import { currentChannel } from "../channel.ts";
 import {
   type H,
-  kindBadge,
-  when,
+  logRowView,
+  miniCard,
   remote,
   skeletonView,
   tableView,
@@ -126,21 +126,6 @@ const ui = {
     backgroundColor: "bg",
   }),
 };
-
-const recentRow = (m: LogMessage, channel: Option.Option<string>, h: H): Html =>
-  h.keyed("tr")(
-    String(m.i),
-    [h.Class(ui.row)],
-    [
-      h.td(
-        [h.Class(ui.tdMono)],
-        [h.a([h.Href(entryRouter({ entryId: m.i, channel })), h.Class(ui.link)], [String(m.i)])],
-      ),
-      h.td([h.Class(ui.td)], [kindBadge(m.kind, h)]),
-      h.td([h.Class(ui.td)], [h.div([h.Class(ui.clamp)], [m.cut ? `${m.text} …` : m.text])]),
-      h.td([h.Class(ui.tdFitMono)], [when(Date.parse(m.date), h)]),
-    ],
-  );
 
 const channelsTable = (model: Model, h: H): Html =>
   remote(summaryQuery.read(model.summary), h, skeletonView(h, 1), (rows) => {
@@ -315,42 +300,19 @@ const heroView = (data: Overview, budget: number, used: number, h: H): Html => {
       h.div(
         [h.Class(ui.heroSide)],
         [
-          h.div(
-            [h.Class(ui.miniCard)],
-            [
-              h.span([h.Class(ui.statLabel)], ["Messages"]),
-              h.span([h.Class(ui.miniValue)], [count(data.messages)]),
-              h.span(
-                [h.Class(`${ui.muted} ${ui.mono}`)],
-                [`${count(data.nodes)} memory nodes built`],
-              ),
-            ],
+          miniCard("Messages", count(data.messages), `${count(data.nodes)} memory nodes built`, h),
+          miniCard(
+            "Memory compression",
+            `${ratio}×`,
+            `${count(data.viewLines)} lines stand for ${count(data.messages)} messages`,
+            h,
+            linesWidth,
           ),
-          h.div(
-            [h.Class(ui.miniCard)],
-            [
-              h.span([h.Class(ui.statLabel)], ["Memory compression"]),
-              h.span([h.Class(ui.miniValue)], [`${ratio}×`]),
-              h.div(
-                [h.Class(ui.ratio)],
-                [h.div([h.Class(ui.ratioFill), h.Style({ width: `${linesWidth}%` })])],
-              ),
-              h.span(
-                [h.Class(`${ui.muted} ${ui.mono}`)],
-                [`${count(data.viewLines)} lines stand for ${count(data.messages)} messages`],
-              ),
-            ],
-          ),
-          h.div(
-            [h.Class(ui.miniCard)],
-            [
-              h.span([h.Class(ui.statLabel)], ["Automations"]),
-              h.span([h.Class(ui.miniValue)], [count(data.schedules)]),
-              h.span(
-                [h.Class(`${ui.muted} ${ui.mono}`)],
-                [data.nextSchedule === null ? "none queued" : `next ${until(data.nextSchedule)}`],
-              ),
-            ],
+          miniCard(
+            "Automations",
+            count(data.schedules),
+            data.nextSchedule === null ? "none queued" : `next ${until(data.nextSchedule)}`,
+            h,
           ),
         ],
       ),
@@ -436,7 +398,7 @@ export const overviewView = (model: Model, channel: string, h: H): Html =>
               onNonEmpty: (list) =>
                 tableView(
                   [th("ID", h), th("Kind", h), th("Message", h), th("Date", h)],
-                  Array.map(list, (row) => recentRow(row, maybeChannel, h)),
+                  Array.map(list, (row) => logRowView(row, maybeChannel, h)),
                   h,
                 ),
             }),

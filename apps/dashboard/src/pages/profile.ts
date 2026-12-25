@@ -2,10 +2,9 @@ import { css } from "../../styled-system/css";
 import { Option } from "effect";
 
 import { profileQuery } from "../api.ts";
-import { Message } from "../message.ts";
 import type { Model } from "../model.ts";
 import { type H, remote, skeletonView } from "../view/common.ts";
-import { editorFor, agentForm } from "./agent-editor.ts";
+import { editorFor, agentEdit, agentForm } from "./agent-editor.ts";
 import { ui as shared } from "../ui.ts";
 
 const ui = {
@@ -43,17 +42,7 @@ export const profileBody = (model: Model, h: H) => {
       [
         h.div(
           [h.Class(ui.titleRow)],
-          [
-            h.p([h.Class(ui.muted)], ["Shared by every agent."]),
-            h.button(
-              [
-                h.Type("button"),
-                h.Class(ui.buttonSmall),
-                h.OnClick(Message.ClickedAgentEdit({ kind: "profile", id: "" })),
-              ],
-              ["Edit"],
-            ),
-          ],
+          [h.p([h.Class(ui.muted)], ["Shared by every agent."]), agentEdit("profile", "", h)],
         ),
         h.div(
           [h.Class(ui.listStatic)],

@@ -18,6 +18,7 @@ import {
   ScheduleRow,
   ArtifactRow,
   ArtifactAction,
+  NewArtifact,
   SettingKey,
 } from "@mizook/admin-api";
 import {
@@ -47,6 +48,7 @@ import {
   usageQuery,
 } from "./api.ts";
 import { AgentForm, emptyAgentForm, agentFormReady, managementOf } from "./forms.ts";
+import { arm } from "./arm.ts";
 import { currentChannel } from "./channel.ts";
 import { Message } from "./message.ts";
 import { patch, patchKeyed } from "./optimistic.ts";
@@ -132,12 +134,7 @@ const PostArtifact = Command.define("PostArtifact", {
 });
 
 const PostNewArtifact = Command.define("PostNewArtifact", {
-  args: {
-    channel: Schema.String,
-    name: Schema.String,
-    kind: Schema.String,
-    content: Schema.String,
-  },
+  args: { channel: Schema.String, ...NewArtifact.fields },
   messages: [Message.SucceededPublish, Message.FailedPublish],
   execute: ({ channel, name, kind, content }) =>
     postNewArtifact(channel, { name, kind, content }).pipe(
@@ -559,18 +556,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
           const patched = onAgents(model, (rows) =>
             op === "create"
               ? [...rows, row]
-              : rows.map((agent) =>
-                  agent.slug === form.slug
-                    ? {
-                        ...agent,
-                        ...row,
-                        doName: agent.doName,
-                        isDefault: agent.isDefault,
-                        created: agent.created,
-                        lastActive: agent.lastActive,
-                      }
-                    : agent,
-                ),
+              : rows.map((agent) => (agent.slug === form.slug ? { ...agent, ...body } : agent)),
           );
           return {
             model: modifyFields(
@@ -592,12 +578,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
     ClickedAgentManageDelete: ({ slug }) => {
       const key = `agent-delete:${slug}`;
       if (!isArmed(model.armed, key)) {
-        return {
-          model: modifyFields(model, {
-            armed: () => Confirmation.Armed({ key }),
-            notice: () => Option.none(),
-          }),
-        };
+        return arm(model, key);
       }
       const doName = Option.flatMap(AsyncData.getData(agentsQuery.read(model.agents)), (rows) =>
         Option.map(
@@ -656,7 +637,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
     FailedPublish: ({ reason, name, kind, content }) =>
       loadRoute(
         modifyFields(model, {
-          composer: () => ({ name, kind: kind === "html" ? "html" : "markdown", content }),
+          composer: () => ({ name, kind, content }),
           notice: () => Option.some(reason),
         }),
       ),
@@ -670,12 +651,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
       const onlyDeletingAsksTwice = action === "delete";
       const isFirstClick = !isArmed(model.armed, key);
       if (onlyDeletingAsksTwice && isFirstClick) {
-        return {
-          model: modifyFields(model, {
-            armed: () => Confirmation.Armed({ key }),
-            notice: () => Option.none(),
-          }),
-        };
+        return arm(model, key);
       }
       return {
         model: modifyFields(withArtifact(model, channel.value, name, action), {
@@ -749,12 +725,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
       const key = `${action}:${id}`;
       const channel = currentChannel(model);
       if (Option.isNone(channel) || !isArmed(model.armed, key)) {
-        return {
-          model: modifyFields(model, {
-            armed: () => Confirmation.Armed({ key }),
-            notice: () => Option.none(),
-          }),
-        };
+        return arm(model, key);
       }
       return {
         model: modifyFields(withAction(model, channel.value, action, id), {

@@ -20,12 +20,12 @@ export const emptyAgentForm = (): AgentForm => ({
   fields: { slug: "", name: "", role: "", persona: "", model: "", tools: "" },
 });
 
-/** One tool path or namespace per line or comma. No entries means every tool. */
-export const toolsOf = (text: string): string[] =>
+/** The entries of a list typed one per line or separated by commas. */
+export const listOf = (text: string): string[] =>
   text
     .split(/[\n,]+/)
-    .map((tool) => tool.trim())
-    .filter((tool) => tool !== "");
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
 
 export const AGENT_SLUG = /^[a-z][a-z0-9_]{1,31}$/;
 
@@ -36,13 +36,14 @@ export const agentFormReady = (form: AgentForm): boolean => {
 };
 
 export const managementOf = (form: AgentForm): AgentManagement => {
-  const tools = toolsOf(form.fields["tools"] ?? "");
+  const tools = listOf(form.fields["tools"] ?? "");
   return {
     slug: (form.fields["slug"] ?? "").trim(),
     name: (form.fields["name"] ?? "").trim(),
     role: form.fields["role"] ?? "",
     persona: form.fields["persona"] ?? "",
     model: (form.fields["model"] ?? "").trim(),
+    // No entries means every tool.
     tools: tools.length === 0 ? null : tools,
   };
 };

@@ -2,16 +2,17 @@ import { css } from "../../styled-system/css";
 import { Option, Predicate, Array, pipe } from "effect";
 import type { Html } from "foldkit/html";
 import { icon } from "@mizook/ui/icon";
-import { MESSAGE_KINDS, type LogMessage } from "@mizook/admin-api";
+import { MESSAGE_KINDS } from "@mizook/admin-api";
 
 import { logQuery, entryQuery } from "../api.ts";
 import { count } from "../format.ts";
 import { Message } from "../message.ts";
 import type { Model } from "../model.ts";
-import { routeChannel, logRouter, entryRouter, textOf } from "../route.ts";
+import { routeChannel, logRouter, textOf } from "../route.ts";
 import {
   type H,
   kindBadge,
+  logRowView,
   when,
   remote,
   skeletonView,
@@ -111,21 +112,6 @@ const filterView = (model: Model, selected: string, h: H): Html => {
     ],
   );
 };
-
-const logRowView = (m: LogMessage, channel: Option.Option<string>, h: H): Html =>
-  h.keyed("tr")(
-    String(m.i),
-    [h.Class(ui.row)],
-    [
-      h.td(
-        [h.Class(ui.tdMono)],
-        [h.a([h.Href(entryRouter({ entryId: m.i, channel })), h.Class(ui.link)], [String(m.i)])],
-      ),
-      h.td([h.Class(ui.td)], [kindBadge(m.kind, h)]),
-      h.td([h.Class(ui.td)], [h.div([h.Class(ui.clamp)], [m.cut ? `${m.text} …` : m.text])]),
-      h.td([h.Class(ui.tdFitMono)], [when(Date.parse(m.date), h)]),
-    ],
-  );
 
 export const logView = (model: Model, channel: string, h: H): Html => {
   const route = model.route;

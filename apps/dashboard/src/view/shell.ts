@@ -27,6 +27,22 @@ import { composerView, artifactsView } from "../pages/artifacts.ts";
 import { auditView } from "../pages/audit.ts";
 import { motion, ui as shared } from "../ui.ts";
 
+/** Panda extracts styles statically, so this stays a plain literal. */
+const selectedRow = {
+  backgroundColor: "bgHover",
+  color: "heading",
+  "& svg": { color: "accent" },
+  "&::before": {
+    content: '""',
+    position: "absolute",
+    left: 0,
+    top: "8px",
+    bottom: "8px",
+    width: "2px",
+    backgroundColor: "accent",
+  },
+} as const;
+
 const ui = {
   ...shared,
   root: css({
@@ -75,21 +91,7 @@ const ui = {
     "& svg": { color: "fgFaint" },
     "& kbd": { marginLeft: "auto", opacity: 0, ...motion },
     _hover: { backgroundColor: "accentSubtle", color: "fg", "& kbd": { opacity: 1 } },
-    '&[aria-current="page"]': {
-      backgroundColor: "bgHover",
-      color: "heading",
-      fontWeight: "600",
-      "& svg": { color: "accent" },
-      "&::before": {
-        content: '""',
-        position: "absolute",
-        left: 0,
-        top: "8px",
-        bottom: "8px",
-        width: "2px",
-        backgroundColor: "accent",
-      },
-    },
+    '&[aria-current="page"]': { ...selectedRow, fontWeight: "600" },
   }),
   railFoot: css({
     textStyle: "caps",
@@ -213,20 +215,7 @@ const ui = {
     cursor: "pointer",
     "& svg": { color: "fgFaint" },
     _hover: { backgroundColor: "accentSubtle" },
-    '&[aria-selected="true"]': {
-      backgroundColor: "bgHover",
-      color: "heading",
-      "& svg": { color: "accent" },
-      "&::before": {
-        content: '""',
-        position: "absolute",
-        left: 0,
-        top: "8px",
-        bottom: "8px",
-        width: "2px",
-        backgroundColor: "accent",
-      },
-    },
+    '&[aria-selected="true"]': selectedRow,
   }),
   paletteHere: css({ textStyle: "caps", color: "accent" }),
   paletteEmpty: css({ textStyle: "caps", padding: "24px 20px", color: "fgFaint" }),
@@ -548,8 +537,11 @@ const noticeView = (model: Model, h: H): Html =>
     onSome: (text) => h.div([h.Class(ui.notice), h.Role("status")], [text]),
   });
 
-const pageView = (model: Model, h: H): Html =>
-  Option.match(currentChannel(model), {
+const pageView = (model: Model, h: H): Html => {
+  const titled = (title: string, actions: ReadonlyArray<Html>, ...body: ReadonlyArray<Html>) =>
+    h.div([h.Class(ui.page)], [titleView(title, actions, h), ...body]);
+  const page = (...body: ReadonlyArray<Html>) => titled(pageName(model.route), [], ...body);
+  return Option.match(currentChannel(model), {
     onNone: () =>
       AsyncData.matchData(channelsQuery.read(model.channels), {
         onEmpty: () => skeletonView(h, 2),
@@ -558,99 +550,52 @@ const pageView = (model: Model, h: H): Html =>
       }),
     onSome: (channel) =>
       AppRoute.match<Html>(model.route, {
-        Overview: () =>
-          h.div(
-            [h.Class(ui.page)],
-            [titleView("Overview", [], h), overviewView(model, channel, h)],
-          ),
-        Log: () => h.div([h.Class(ui.page)], [titleView("Log", [], h), logView(model, channel, h)]),
+        Overview: () => page(overviewView(model, channel, h)),
+        Log: () => page(logView(model, channel, h)),
         Entry: ({ entryId }) =>
-          h.div(
-            [h.Class(ui.page)],
-            [titleView(`Message ${entryId}`, [], h), entryView(model, channel, entryId, h)],
-          ),
-        Memory: () =>
-          h.div([h.Class(ui.page)], [titleView("Memory", [], h), memoryView(model, channel, h)]),
+          titled(`Message ${entryId}`, [], entryView(model, channel, entryId, h)),
+        Memory: () => page(memoryView(model, channel, h)),
         Usage: ({ days }) =>
-          h.div(
-            [h.Class(ui.page)],
-            [
-              titleView("Usage", [rangeView(model, daysOf(days), h)], h),
-              usageView(model, channel, daysOf(days), h),
-            ],
+          titled(
+            "Usage",
+            [rangeView(model, daysOf(days), h)],
+            usageView(model, channel, daysOf(days), h),
           ),
-        Schedules: () =>
-          h.div(
-            [h.Class(ui.page)],
-            [titleView("Automations", [], h), schedulesView(model, channel, h)],
-          ),
-        Agent: () =>
-          h.div([h.Class(ui.page)], [titleView("Skills", [], h), agentView(model, channel, h)]),
+        Schedules: () => page(schedulesView(model, channel, h)),
+        Agent: () => page(agentView(model, channel, h)),
         Agents: () =>
-          h.div(
-            [h.Class(ui.page)],
-            [
-              titleView(
-                "Agents",
-                Option.isNone(model.agentForm)
-                  ? [
-                      h.button(
-                        [
-                          h.Type("button"),
-                          h.Class(ui.buttonPrimary),
-                          h.OnClick(Message.ClickedAgentManage({ slug: "" })),
-                        ],
-                        [icon(h, "plus", 14), "New agent"],
-                      ),
-                    ]
-                  : [],
-                h,
-              ),
-              agentsView(model, h),
-            ],
+          titled(
+            "Agents",
+            Option.isNone(model.agentForm)
+              ? [
+                  h.button(
+                    [
+                      h.Type("button"),
+                      h.Class(ui.buttonPrimary),
+                      h.OnClick(Message.ClickedAgentManage({ slug: "" })),
+                    ],
+                    [icon(h, "plus", 14), "New agent"],
+                  ),
+                ]
+              : [],
+            agentsView(model, h),
           ),
-        Profile: () =>
-          h.div(
-            [h.Class(ui.page)],
-            [
-              titleView("Profile", [], h),
-              sectionView("Shared by every agent", profileBody(model, h), h),
-            ],
-          ),
-        Runs: () =>
-          h.div([h.Class(ui.page)], [titleView("Runs", [], h), runsView(model, channel, h)]),
-        Settings: () =>
-          h.div(
-            [h.Class(ui.page)],
-            [titleView("Settings", [], h), settingsView(model, channel, h)],
-          ),
+        Profile: () => page(sectionView("Shared by every agent", profileBody(model, h), h)),
+        Runs: () => page(runsView(model, channel, h)),
+        Settings: () => page(settingsView(model, channel, h)),
         Artifacts: ({ name }) =>
-          h.div(
-            [h.Class(ui.page)],
-            [
-              titleView("Artifacts", [], h),
-              composerView(model, h),
-              artifactsView(model, channel, name, h),
-            ],
-          ),
-        Audit: () =>
-          h.div([h.Class(ui.page)], [titleView("Audit", [], h), auditView(model, channel, h)]),
+          page(composerView(model, h), artifactsView(model, channel, name, h)),
+        Audit: () => page(auditView(model, channel, h)),
         NotFound: () =>
-          h.div(
-            [h.Class(ui.page)],
-            [
-              titleView("Not found", [], h),
-              h.a(
-                [
-                  h.Class(ui.link),
-                  h.Href(routeHref(AppRoute.Overview({ channel: Option.none() }))),
-                ],
-                ["Back to the overview"],
-              ),
-            ],
+          page(
+            h.a(
+              [h.Class(ui.link), h.Href(routeHref(AppRoute.Overview({ channel: Option.none() })))],
+              ["Back to the overview"],
+            ),
           ),
       }),
   });
+};
 
 export const view = (model: Model, h: H): Document => {
   const page = pageName(model.route);

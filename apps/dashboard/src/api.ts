@@ -16,6 +16,7 @@ import {
   type AgentManagement,
   type AgentOp,
   type ArtifactAction,
+  type NewArtifact,
   type ReadPage,
   type SettingInput,
   type SettingKey,
@@ -274,7 +275,7 @@ const publicLinkOf = (reply: unknown): string =>
 
 export const postNewArtifact = (
   channel: string,
-  draft: { name: string; kind: string; content: string },
+  draft: NewArtifact,
 ): Effect.Effect<string, string> =>
   postSameOrigin(paths.newArtifact, channel, draft).pipe(Effect.map(publicLinkOf));
 
