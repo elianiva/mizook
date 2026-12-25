@@ -1,4 +1,4 @@
-import { Arbitrary, Effect, Schema } from "effect";
+import { Arbitrary, Effect, Schema, Struct } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentAction, applyAgentAction, encodeAgentAction } from "../src/agent-manage.ts";
 import type { AgentInfo, AgentSpec } from "../src/host.ts";
@@ -54,8 +54,8 @@ const action = Arbitrary.all({
   hasModel: Arbitrary.schema(Schema.Boolean),
   model,
 }).pipe(
-  Arbitrary.map(({ fields: { model: _, ...fields }, hasModel, model }): AgentAction => ({
-    ...fields,
+  Arbitrary.map(({ fields, hasModel, model }): AgentAction => ({
+    ...Struct.omit(fields, ["model"]),
     ...(hasModel && { model }),
   })),
 );
