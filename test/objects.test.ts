@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vite-plus/test";
 import type { Env } from "../src/env.ts";
@@ -11,7 +12,13 @@ vi.mock("cloudflare:workers", () => ({
   },
   RpcTarget: class {},
 }));
+vi.mock("../src/admin/access.ts", () => ({
+  verifierFor: () => ({ verify: () => Effect.succeed("me@example.com") }),
+  accessWho: async () => "me@example.com",
+}));
 
+const { handleAdmin } = await import("../src/admin/handler.ts");
+const { AutomationsObject } = await import("../src/automations-object.ts");
 const { Hub } = await import("../src/hub.ts");
 
 /** A Durable Object's state over SQLite. Building an object on the same one again restarts it. */
@@ -80,4 +87,43 @@ test("an install from before the web chat gets its web agent once, or keeps the 
     expect(upgraded.agents().map((a) => a.slug)).toEqual(["mizook", "web"]);
     expect(upgraded.webDefaultAgent().name).toBe(callsOneWeb ? "My web" : "Mizook Web");
   }
+});
+
+const startAutomations = (hubStub: object) => {
+  const state = durableState("automations");
+  const automations = new AutomationsObject(
+    state,
+    env({
+      BOT_TOKEN: "x",
+      MIZOOK_WEBHOOK_SECRET: "x",
+      OPENCODE_API_KEY: "x",
+      Hub: { getByName: () => hubStub },
+    }),
+  );
+  return { automations, sql: state.storage.sql };
+};
+
+test("the runs page shows a quiet agent's runs behind any number of another agent's", async () => {
+  const agents = ["quiet", "busy"].map((id) => ({ id, slug: id, doName: `agent:${id}` }));
+  const hub = { agent: async () => agents[0], agents: async () => agents };
+  const { automations, sql } = startAutomations(hub);
+  const automationOf = async (agent: string) => {
+    const made = await automations.create(
+      { kind: "webhook" },
+      { kind: "turn", agent, place: "", prompt: "check" },
+    );
+    return made.ok ? made.automation.id : 0;
+  };
+  const [quiet, busy] = [await automationOf("quiet"), await automationOf("busy")];
+  for (const id of [quiet, ...Array.from({ length: 60 }, () => busy)])
+    sql.exec(
+      `INSERT INTO app_runs (automation_id, started, status) VALUES (?, ?, 'succeeded')`,
+      id,
+      Date.now(),
+    );
+  const page = await handleAdmin(
+    new Request("https://x.test/admin/api/runs?c=agent%3Aquiet"),
+    env({ Hub: { getByName: () => hub }, Automations: { getByName: () => automations } }),
+  );
+  expect(await page.json()).toMatchObject([{ scheduleId: quiet }]);
 });

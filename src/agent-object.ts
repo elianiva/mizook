@@ -57,7 +57,10 @@ const automationsClient = (
       ),
     test: (id) => Effect.promise(() => rpc().test(id)),
     hookUrl: (id) => Effect.promise(() => rpc().hookUrl(id)),
-    runs: (limit, automationId) => Effect.promise(() => rpc().runs(limit, automationId)),
+    runs: (limit, automationId) =>
+      Effect.promise(() =>
+        rpc().runs(limit, automationId === undefined ? undefined : [automationId]),
+      ),
   };
 };
 

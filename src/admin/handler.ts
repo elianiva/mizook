@@ -84,19 +84,19 @@ const agentAutomations = async (
               : `${a.action.method} ${a.action.url}`,
         nextAt: a.spec.kind === "webhook" ? 0 : a.nextAt,
       }));
-  const ids = new Set(mine.map((a) => a.id));
-  return (await automationsObject(env).runs(50))
-    .filter((r) => ids.has(r.automationId))
-    .slice(0, 25)
-    .map((r) => ({
-      id: r.id,
-      scheduleId: r.automationId,
-      status: r.status,
-      started: r.started,
-      finished: r.finished ?? null,
-      output: r.output,
-      error: r.error ?? null,
-    }));
+  const runs = await automationsObject(env).runs(
+    25,
+    mine.map((a) => a.id),
+  );
+  return runs.map((r) => ({
+    id: r.id,
+    scheduleId: r.automationId,
+    status: r.status,
+    started: r.started,
+    finished: r.finished ?? null,
+    output: r.output,
+    error: r.error ?? null,
+  }));
 };
 
 const api = async (name: string, url: URL, env: Env): Promise<Response> => {

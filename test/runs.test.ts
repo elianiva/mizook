@@ -32,7 +32,10 @@ const step = Arbitrary.all({
 const scenario = Arbitrary.all({
   steps: Arbitrary.array(step, { maxLength: 12 }),
   limit: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 14 }))),
-  filterBy: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 }))),
+  filterBy: Arbitrary.array(
+    Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 }))),
+    { maxLength: 3 },
+  ),
 });
 
 property(
@@ -90,8 +93,8 @@ property(
         expect(new Set(model.map((r) => r.id)).size).toBe(model.length);
         expectRuns(yield* runs.list({ limit }), newestFirst.slice(0, limit));
         expectRuns(
-          yield* runs.list({ limit, automationId: filterBy }),
-          newestFirst.filter((r) => r.automationId === filterBy).slice(0, limit),
+          yield* runs.list({ limit, automationIds: filterBy }),
+          newestFirst.filter((r) => filterBy.includes(r.automationId)).slice(0, limit),
         );
       }),
     ),

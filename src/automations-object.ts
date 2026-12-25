@@ -189,9 +189,9 @@ export class AutomationsObject extends DurableObject<Env> {
     return true;
   }
 
-  async runs(limit: number, automationId?: number): Promise<ReadonlyArray<Run>> {
+  async runs(limit: number, automationIds?: ReadonlyArray<number>): Promise<ReadonlyArray<Run>> {
     return this.run(
-      Runs.use((r) => r.list({ limit, ...(automationId === undefined ? {} : { automationId }) })),
+      Runs.use((r) => r.list({ limit, ...(automationIds !== undefined && { automationIds }) })),
     );
   }
 }

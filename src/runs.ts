@@ -51,7 +51,8 @@ export class Runs extends Context.Service<
     ): Effect.Effect<void, StateError>;
     list(options: {
       readonly limit: number;
-      readonly automationId?: number;
+      /** Only the runs of these automations; of every one when left out. */
+      readonly automationIds?: ReadonlyArray<number>;
     }): Effect.Effect<ReadonlyArray<Run>, StateError>;
   }
 >()("mizook/Runs") {
@@ -96,14 +97,17 @@ export class Runs extends Context.Service<
               id,
             )
             .pipe(Effect.asVoid),
-        list: ({ limit, automationId }) =>
-          query(
-            "list runs",
-            automationId === undefined
-              ? `${SELECT} ORDER BY id DESC LIMIT ?`
-              : `${SELECT} WHERE automation_id = ? ORDER BY id DESC LIMIT ?`,
-            ...(automationId === undefined ? [limit] : [automationId, limit]),
-          ),
+        list: ({ limit, automationIds }) =>
+          automationIds === undefined
+            ? query("list runs", `${SELECT} ORDER BY id DESC LIMIT ?`, limit)
+            : query(
+                "list runs",
+                // One JSON parameter, since a Durable Object binds at most 100.
+                `${SELECT} WHERE automation_id IN (SELECT value FROM json_each(?))
+                 ORDER BY id DESC LIMIT ?`,
+                JSON.stringify(automationIds),
+                limit,
+              ),
       });
     }),
   );
