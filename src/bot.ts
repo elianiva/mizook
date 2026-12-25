@@ -233,12 +233,10 @@ export class Bot extends Context.Service<
           Effect.ignore,
         );
 
-      const deliver = (threadId: string, text: string) =>
+      const deliver = (threadId: string, text: string): Effect.Effect<void, TelegramError> =>
         isWebPlace(threadId) ? postToWeb(threadId, text) : post(threadId, text);
 
-      const postMidTurnBubbleStraightToChat = (threadId: string, text: string) =>
-        deliver(threadId, text).pipe(Effect.ignore);
-      yield* outbox.attach(postMidTurnBubbleStraightToChat, {
+      yield* outbox.attach(deliver, {
         pace: (place) => !isWebPlace(place),
       });
 

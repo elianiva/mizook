@@ -2,6 +2,7 @@ import { Arbitrary, Clock, Duration, Effect, Exit, Layer, Schema } from "effect"
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
+import { TelegramError } from "../src/errors.ts";
 import { Outbox, typingPause } from "../src/outbox.ts";
 import { State } from "../src/state.ts";
 import { property } from "./property.ts";
@@ -97,6 +98,38 @@ property(
       [],
     ),
   { runs: 20 },
+);
+
+property(
+  "a bubble the chat refuses is not counted, stops the ones after it, and the failure says which arrived",
+  Arbitrary.all({
+    thread,
+    texts: Arbitrary.array(bubble, { minLength: 1, maxLength: 5 }),
+    failing: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))),
+  }).pipe(Arbitrary.filter(({ texts, failing }) => failing < texts.length)),
+  ({ thread, texts, failing }) =>
+    withOutbox(
+      Effect.gen(function* () {
+        const outbox = yield* Outbox;
+        const delivered: string[] = [];
+        yield* outbox.attach((_, text) =>
+          delivered.length === failing
+            ? Effect.fail(new TelegramError({ operation: "post", cause: "down" }))
+            : Effect.sync(() => void delivered.push(text)),
+        );
+        const error = yield* Effect.flip(outbox.send(thread, texts));
+        expect(error.message).toContain(
+          failing === 0
+            ? "nothing was delivered"
+            : `${failing} of ${texts.length} messages arrived`,
+        );
+        expect(error.message).toContain("down");
+        expect(delivered).toEqual(texts.slice(0, failing));
+        expect(yield* outbox.take(thread)).toBe(failing);
+      }),
+      [],
+    ),
+  { runs: 30 },
 );
 
 test("a sink that opts out of pacing delivers every bubble with no typing pause", () => {
