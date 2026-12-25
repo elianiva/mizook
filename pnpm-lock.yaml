@@ -73,9 +73,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261203.1
         version: 5.20261203.1
-      '@effect/language-service':
-        specifier: 0.87.5
-        version: 0.87.5
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -1118,10 +1115,6 @@ packages:
   '@earendil-works/pi-telemetry@1.8.0':
     resolution: {integrity: sha512-jqDSA1DXSS7zBdXQGZENjqbs9aG0ph4uqjuCzcYqPmYBUJiAontFUvjTH44MCb4TdHrf4JsjAg+v5Jh6MSDTjA==}
     engines: {node: '>=22.19.0'}
-
-  '@effect/language-service@0.87.5':
-    resolution: {integrity: sha512-np/zJgk71/PyHxtoqyUKLYcpQhoRBI+L6+1Z0ILk35JSQ/lvXzwlwOwddYZLDkeC4bdF2ukKekqKlla/F88R5w==}
-    hasBin: true
 
   '@effect/platform-browser@4.1.0':
     resolution: {integrity: sha512-IEyaPzejKozHDupOUSjQIgQYGv2C0I828up8z7/nvQTHzmQHUS2/tGMEwXX/FwAvnrWZ0H9MhlhTl18ZgCHQiQ==}
@@ -6262,8 +6255,6 @@ snapshots:
   '@earendil-works/pi-schema@1.8.0': {}
 
   '@earendil-works/pi-telemetry@1.8.0': {}
-
-  '@effect/language-service@0.87.5': {}
 
   '@effect/platform-browser@4.1.0(effect@4.1.7)':
     dependencies:
