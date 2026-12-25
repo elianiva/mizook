@@ -48,11 +48,6 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
              INSERT INTO mem_messages_fts(rowid, text) VALUES (new.i, new.text);
            END`,
         );
-        await sql.all(
-          `INSERT INTO mem_messages_fts(rowid, text)
-           SELECT i, text FROM mem_messages
-           WHERE i NOT IN (SELECT rowid FROM mem_messages_fts)`,
-        );
       });
 
       const scanForTermsTooShortForTrigrams = (text: string, limit: number) =>
