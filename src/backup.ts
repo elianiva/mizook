@@ -287,12 +287,7 @@ export class Backup extends Context.Service<
               for (const { name, contentType } of all) {
                 const body = files[`artifacts/${name}`];
                 if (body) {
-                  yield* artifacts.publish(
-                    agentDurableObjectName,
-                    name,
-                    new TextDecoder().decode(body),
-                    contentType,
-                  );
+                  yield* artifacts.publish(agentDurableObjectName, name, body, contentType);
                   const saved = text(`artifacts-data/${name}.json`);
                   if (saved) {
                     const data = yield* Schema.decodeEffect(DataFile)(saved).pipe(Effect.orDie);

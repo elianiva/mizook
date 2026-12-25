@@ -262,6 +262,36 @@ property(
   { runs: 20 },
 );
 
+/** Archives what `fill` puts into one agent and restores it into another, which `check` reads. */
+const backedUp = <A, E, B, F>(
+  fill: Effect.Effect<A, E, Artifacts>,
+  check: Effect.Effect<B, F, Artifacts | Blobs>,
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const source = yield* Layer.build(channel(Blobs.memory));
+        const tar = yield* Effect.andThen(fill, archiveBytes).pipe(Effect.provide(source));
+        const target = yield* Layer.build(channel(Blobs.memory));
+        yield* Backup.use((backup) => backup.restoreTar(tar)).pipe(
+          Effect.andThen(check),
+          Effect.provide(target),
+        );
+      }),
+    ),
+  );
+
+test("an image comes back from a backup byte for byte", () => {
+  const image = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 255, 254, 0, 128);
+  return backedUp(
+    Artifacts.use((artifacts) => artifacts.publishBytes("c", "shot", image, "image/png")),
+    Effect.gen(function* () {
+      const [shot] = yield* (yield* Artifacts).list;
+      expect((yield* (yield* Blobs).get(`a/${shot!.token}`))!.body).toEqual(image);
+    }),
+  );
+});
+
 property(
   "a backup is taken the first time a day has passed since the last one, and only the newest fourteen are kept",
   Arbitrary.all({

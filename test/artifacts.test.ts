@@ -319,6 +319,24 @@ property(
   },
 );
 
+property(
+  "restoring a version of a binary file publishes its bytes unchanged",
+  Arbitrary.schema(Schema.Uint8Array.check(Schema.isMaxLength(40))),
+  (bytes) =>
+    go(
+      Effect.gen(function* () {
+        const artifacts = yield* Artifacts;
+        const blobs = yield* Blobs;
+        const image = Uint8Array.of(137, 80, 78, 71, 255, 0, ...bytes);
+        const made = yield* artifacts.publishBytes("c", "shot", image, "image/png");
+        yield* artifacts.publishBytes("c", "shot", Uint8Array.of(1), "image/png");
+        expect((yield* artifacts.restore("c", "shot", 1)).version).toBe(3);
+        expect((yield* blobs.get(`a/${made.token}`))!.body).toEqual(image);
+      }),
+    ),
+  { runs: 20 },
+);
+
 const visibilityStep = Arbitrary.all({
   publish: Arbitrary.schema(Schema.Boolean),
   content: text,

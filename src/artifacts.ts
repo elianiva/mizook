@@ -58,10 +58,11 @@ const unguessableToken = () => {
 export class Artifacts extends Context.Service<
   Artifacts,
   {
+    /** Publishes a file, as text or as the bytes of one that may hold no text. */
     publish(
       channel: string,
       name: string,
-      content: string,
+      content: string | Uint8Array,
       contentType: string,
       options?: { readonly expiresInHours?: number },
     ): Effect.Effect<Artifact, ToolError | StateError | BlobError>;
@@ -214,12 +215,16 @@ export class Artifacts extends Context.Service<
         publish: (channel, name, content, contentType, options) =>
           Effect.gen(function* () {
             yield* validName(name);
-            const invalid = checkContent(contentType, content);
+            const isText = typeof content === "string";
+            const invalid = checkContent(
+              contentType,
+              isText ? content : new TextDecoder().decode(content),
+            );
             if (invalid) return yield* new ToolError({ reason: invalid });
             return yield* storeVersion(
               channel,
               name,
-              new TextEncoder().encode(content),
+              isText ? new TextEncoder().encode(content) : content,
               contentType,
               options,
             );
@@ -284,12 +289,7 @@ export class Artifacts extends Context.Service<
           Effect.gen(function* () {
             const blob = yield* blobs.get(versionCopyKey(channel, name, version));
             if (!blob) return yield* new ToolError({ reason: `${name} has no version ${version}` });
-            return yield* self.publish(
-              channel,
-              name,
-              new TextDecoder().decode(blob.body),
-              blob.contentType,
-            );
+            return yield* self.publish(channel, name, blob.body, blob.contentType);
           }),
         data: {
           list: (name) =>
