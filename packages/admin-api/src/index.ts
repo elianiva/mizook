@@ -36,16 +36,6 @@ export type Overview = typeof Overview.Type;
 /** The kinds of message in the chat log, as the `kind` filter of the messages page takes them. */
 export const MESSAGE_KINDS = ["user", "agent", "tool", "echo", "note"] as const;
 
-export const LogMessage = Schema.Struct({
-  i: Schema.Finite,
-  kind: Schema.String,
-  text: Schema.String,
-  size: Schema.Finite,
-  date: Schema.String,
-  cut: Schema.Boolean,
-});
-export type LogMessage = typeof LogMessage.Type;
-
 export const Entry = Schema.Struct({
   i: Schema.Finite,
   kind: Schema.String,
@@ -54,6 +44,9 @@ export const Entry = Schema.Struct({
   date: Schema.String,
 });
 export type Entry = typeof Entry.Type;
+
+export const LogMessage = Schema.Struct({ ...Entry.fields, cut: Schema.Boolean });
+export type LogMessage = typeof LogMessage.Type;
 
 export const ViewLine = Schema.Struct({
   label: Schema.String,
@@ -190,7 +183,6 @@ export const ArtifactSource = Schema.Struct({
   text: Schema.String,
   size: Schema.Finite,
 });
-export type ArtifactSource = typeof ArtifactSource.Type;
 
 /** An agent as the Agents page shows it. `tools: null` is every tool. */
 export const AgentRow = Schema.Struct({

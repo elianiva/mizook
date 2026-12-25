@@ -1,13 +1,13 @@
 import { Schema } from "effect";
 import { AsyncData } from "foldkit";
 import { File as FileSchema } from "foldkit/file";
-import { Attachment, Bootstrap, ChatState, ThreadLive } from "@mizook/chat-sync";
+import { Attachment, ChatState, ThreadLive } from "@mizook/chat-sync";
 import { Confirmation } from "@mizook/ui/confirmation";
 
 import { kit } from "./kit.ts";
 import { AppRoute } from "./route.ts";
 
-const BootstrapData = AsyncData.Schema(Bootstrap, Schema.String);
+const BootstrapData = AsyncData.Schema(ChatState, Schema.String);
 
 /**
  * One image in the composer. `file` is there until the upload lands; an image

@@ -19,14 +19,12 @@ export const DefaultAgent = Schema.Struct({
   slug: Schema.String,
   name: Schema.String,
 });
-export type DefaultAgent = typeof DefaultAgent.Type;
 
 export const ThreadAgent = Schema.Struct({
   id: Schema.String,
   slug: Schema.String,
   name: Schema.String,
 });
-export type ThreadAgent = typeof ThreadAgent.Type;
 
 export const ThreadSummary = Schema.Struct({
   id: Schema.String,
@@ -46,14 +44,6 @@ export const ChatState = Schema.Struct({
 });
 export type ChatState = typeof ChatState.Type;
 
-/** The home view of the chat. Archived threads stay out of the sidebar. */
-export const Bootstrap = Schema.Struct({
-  agents: Schema.Array(Agent),
-  threads: Schema.Array(ThreadSummary),
-  defaultAgent: DefaultAgent,
-});
-export type Bootstrap = typeof Bootstrap.Type;
-
 export const ChatEvent = Schema.TaggedUnion({
   Thread: { thread: ThreadSummary },
   Agents: { agents: Schema.Array(Agent), defaultAgent: DefaultAgent },
@@ -61,7 +51,6 @@ export const ChatEvent = Schema.TaggedUnion({
 export type ChatEvent = typeof ChatEvent.Type;
 
 const ActionError = Schema.Struct({ reason: Schema.String });
-export type ActionError = typeof ActionError.Type;
 
 const CreateThread = Action.make("create", {
   payload: Schema.Struct({ id: Schema.String, agent: Schema.optionalKey(Schema.String) }),
@@ -162,11 +151,6 @@ export const titleOf = (
   return thread.title === "New chat" && preview !== "" ? preview.slice(0, 60) : thread.title;
 };
 
-const asThread = (thread: ThreadSummary, changes: Partial<ThreadSummary>): ThreadSummary => ({
-  ...thread,
-  ...changes,
-});
-
 export const withThread = (state: ChatState, thread: ThreadSummary): ChatState => ({
   ...state,
   threads: [thread, ...state.threads.filter((existing) => existing.id !== thread.id)],
@@ -200,12 +184,12 @@ const optimistic = {
   rename: (state: ChatState, payload: { readonly threadId: string; readonly title: string }) => {
     const thread = state.threads.find((candidate) => candidate.id === payload.threadId);
     if (thread === undefined) return state;
-    return withThread(state, asThread(thread, { title: payload.title, updated: Date.now() }));
+    return withThread(state, { ...thread, title: payload.title, updated: Date.now() });
   },
   archive: (state: ChatState, payload: { readonly threadId: string }) => {
     const thread = state.threads.find((candidate) => candidate.id === payload.threadId);
     if (thread === undefined) return state;
-    return withThread(state, asThread(thread, { archived: true, updated: Date.now() }));
+    return withThread(state, { ...thread, archived: true, updated: Date.now() });
   },
 } as const;
 

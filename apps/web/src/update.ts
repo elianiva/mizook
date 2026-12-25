@@ -36,7 +36,6 @@ import {
   emptyThreadLive,
   isBusy,
   sendLocally,
-  type Bootstrap,
   type ChatState,
   type ThreadLive,
   type ThreadSummary,
@@ -385,7 +384,8 @@ const defaultAgent = (model: Model): string =>
     onSome: (data) => model.ui.agent.value || data.defaultAgent.slug,
   });
 
-const bootstrapOf = (chat: ChatState): Bootstrap => ({
+/** The home view of the chat. Archived threads stay out of the sidebar. */
+const bootstrapOf = (chat: ChatState): ChatState => ({
   agents: chat.agents,
   threads: chat.threads.filter((thread) => !thread.archived),
   defaultAgent: chat.defaultAgent,
@@ -422,7 +422,7 @@ const ensureLive = (model: Model): Model => {
 
 const withLive = (model: Model, live: ThreadLive): Model => ({ ...model, live: Option.some(live) });
 
-const applyBootstrap = (model: Model, data: Bootstrap) => {
+const applyBootstrap = (model: Model, data: ChatState) => {
   const current = Option.match(activeSummary(model), {
     onNone: () => model.ui.agent.value,
     onSome: (thread) => thread.agent.slug,

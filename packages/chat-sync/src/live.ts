@@ -214,10 +214,6 @@ export const applyTurnOps = (view: TurnView, ops: ReadonlyArray<TurnOp>): TurnVi
   return retry === undefined ? { ...rest, parts } : { ...rest, parts, retry };
 };
 
-/** The newest text of a turn, as its answer reads so far. */
-export const turnText = (view: TurnView): string =>
-  view.parts.flatMap((part) => (part._tag === "Text" ? [part.text.trim()] : [])).join("\n\n");
-
 /** A message the user sent that the agent has not taken yet. */
 export const Outgoing = Schema.Struct({
   requestId: Schema.String,
