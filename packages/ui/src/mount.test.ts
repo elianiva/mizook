@@ -3,18 +3,18 @@
 import { Effect, Exit, Fiber, Option, Stream } from "effect";
 import { liveViewStateChanges } from "foldkit/mount";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { Accordion, BindPart, Ui } from "./index.ts";
+import { Dialog, BindPart, Ui } from "./index.ts";
 import { liveInstance } from "./internal/bind.ts";
 import { findRegistry, UNBOUND_ATTRIBUTE } from "./registry.ts";
 
 const part = (element: HTMLElement, anchor = "") =>
   Stream.runDrain(
     BindPart({
-      component: "accordion",
+      component: "dialog",
       key: "help",
       slot: "trigger",
-      props: { value: "a" },
-      state: Accordion.init({ key: "help" }),
+      props: {},
+      state: Dialog.init({ key: "help" }),
       anchor,
     }).f(element, liveViewStateChanges),
   );
@@ -27,7 +27,7 @@ const apps = (ids: ReadonlyArray<string>) => {
   return ids.map((id) => {
     const container = parent.appendChild(document.createElement("div"));
     container.id = id;
-    Ui.layerOf([Accordion.component], container);
+    Ui.layerOf([Dialog.component], container);
     const root = parent.appendChild(document.createElement("main"));
     const trigger = root.appendChild(document.createElement("button"));
     return { container, root, trigger, parent };
@@ -43,7 +43,7 @@ test("a Mount with no registry marks its element and fails in dev", async () => 
   const el = document.body.appendChild(document.createElement("button"));
   const exit = await Effect.runPromiseExit(part(el));
   expect(Exit.isFailure(exit)).toBe(true);
-  expect(el.getAttribute(UNBOUND_ATTRIBUTE)).toBe("accordion:trigger");
+  expect(el.getAttribute(UNBOUND_ATTRIBUTE)).toBe("dialog:trigger");
 });
 
 test("outside dev it marks the element and logs, and does not throw", async () => {
@@ -52,7 +52,7 @@ test("outside dev it marks the element and logs, and does not throw", async () =
   const el = document.body.appendChild(document.createElement("button"));
   const exit = await Effect.runPromiseExit(part(el));
   expect(Exit.isSuccess(exit)).toBe(true);
-  expect(el.getAttribute(UNBOUND_ATTRIBUTE)).toBe("accordion:trigger");
+  expect(el.getAttribute(UNBOUND_ATTRIBUTE)).toBe("dialog:trigger");
   expect(error).toHaveBeenCalledTimes(1);
   error.mockRestore();
 });
@@ -79,10 +79,10 @@ test("two apps under one parent stay apart when parts carry their anchor", async
   expect(registryA).toBeDefined();
   expect(registryB).toBeDefined();
   expect(registryA).not.toBe(registryB);
-  expect(liveInstance(registryA, "accordion", "help")).toBeDefined();
-  expect(liveInstance(registryB, "accordion", "help")).toBeDefined();
-  expect(liveInstance(registryA, "accordion", "help")).not.toBe(
-    liveInstance(registryB, "accordion", "help"),
+  expect(liveInstance(registryA, "dialog", "help")).toBeDefined();
+  expect(liveInstance(registryB, "dialog", "help")).toBeDefined();
+  expect(liveInstance(registryA, "dialog", "help")).not.toBe(
+    liveInstance(registryB, "dialog", "help"),
   );
   await Effect.runPromise(Fiber.interrupt(fiberA));
   await Effect.runPromise(Fiber.interrupt(fiberB));
@@ -94,7 +94,7 @@ test("with two apps, a part with no anchor id, or the wrong one, is unbound loud
     const el = a!.root.appendChild(document.createElement("button"));
     const exit = await Effect.runPromiseExit(part(el, anchor));
     expect(Exit.isFailure(exit)).toBe(true);
-    expect(el.getAttribute(UNBOUND_ATTRIBUTE)).toBe("accordion:trigger");
+    expect(el.getAttribute(UNBOUND_ATTRIBUTE)).toBe("dialog:trigger");
   }
 });
 
@@ -103,7 +103,7 @@ test("the layer returns the anchor id, so a counter id is usable", async () => {
   const make = (id: string) => {
     const container = parent.appendChild(document.createElement("div"));
     container.id = id;
-    const { anchorId } = Ui.layerOf([Accordion.component], container);
+    const { anchorId } = Ui.layerOf([Dialog.component], container);
     const root = parent.appendChild(document.createElement("main"));
     return { anchorId, trigger: root.appendChild(document.createElement("button")) };
   };
@@ -119,7 +119,7 @@ test("the layer returns the anchor id, so a counter id is usable", async () => {
 });
 
 test("an app rendering into body anchors on body, the ceiling of the walk", async () => {
-  Ui.layerOf([Accordion.component], document.body);
+  Ui.layerOf([Dialog.component], document.body);
   const root = document.body.appendChild(document.createElement("main"));
   const trigger = root.appendChild(document.createElement("button"));
   const fiber = Effect.runFork(part(trigger));

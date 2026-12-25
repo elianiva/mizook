@@ -7,18 +7,18 @@
 import { Effect, Exit, Fiber, Stream } from "effect";
 import { liveViewStateChanges } from "foldkit/mount";
 import { afterEach, expect, test } from "vite-plus/test";
-import { Accordion, BindPart, Ui } from "./index.ts";
+import { Dialog, BindPart, Ui } from "./index.ts";
 import { UNBOUND_ATTRIBUTE } from "./registry.ts";
 
 const bind = (element: HTMLElement) =>
   Effect.runPromiseExit(
     Stream.runDrain(
       BindPart({
-        component: "accordion",
+        component: "dialog",
         key: "help",
         slot: "trigger",
-        props: { value: "a" },
-        state: Accordion.init({ key: "help" }),
+        props: {},
+        state: Dialog.init({ key: "help" }),
         anchor: "",
       }).f(element, liveViewStateChanges),
     ),
@@ -30,7 +30,7 @@ test("a bound element moved out of the anchor subtree is unbound, loudly", async
   // The app renders under `parent`, which is the anchor. `body` is outside it.
   const parent = document.body.appendChild(document.createElement("div"));
   const container = parent.appendChild(document.createElement("div"));
-  Ui.layerOf([Accordion.component], container);
+  Ui.layerOf([Dialog.component], container);
   const portal = document.body.appendChild(document.createElement("div"));
 
   const inside = parent.appendChild(document.createElement("button"));
@@ -38,18 +38,18 @@ test("a bound element moved out of the anchor subtree is unbound, loudly", async
   portal.append(moved);
 
   expect(Exit.isFailure(await bind(moved))).toBe(true);
-  expect(moved.getAttribute(UNBOUND_ATTRIBUTE)).toBe("accordion:trigger");
+  expect(moved.getAttribute(UNBOUND_ATTRIBUTE)).toBe("dialog:trigger");
   // Control: the same part inside the anchor's subtree is not marked.
   inside.remove();
   parent.append(inside);
   const control = Effect.runFork(
     Stream.runDrain(
       BindPart({
-        component: "accordion",
+        component: "dialog",
         key: "help",
         slot: "trigger",
-        props: { value: "a" },
-        state: Accordion.init({ key: "help" }),
+        props: {},
+        state: Dialog.init({ key: "help" }),
         anchor: "",
       }).f(inside, liveViewStateChanges),
     ),
