@@ -315,10 +315,8 @@ const ui = {
   }),
 };
 
-const channelsRead = channelsQuery.read;
-
 const channelSelect = (model: Model, h: H): Html =>
-  AsyncData.matchData(channelsRead(model.channels), {
+  AsyncData.matchData(channelsQuery.read(model.channels), {
     onEmpty: () => h.div([h.Class(ui.skeleton), h.Style({ width: "160px", height: "36px" })]),
     onFailure: () => h.empty,
     onData: (channels) => {
@@ -535,7 +533,7 @@ const pageName = (route: AppRoute): string =>
   });
 
 const agentName = (model: Model): string =>
-  AsyncData.matchData(channelsRead(model.channels), {
+  AsyncData.matchData(channelsQuery.read(model.channels), {
     onEmpty: () => "",
     onFailure: () => "",
     onData: (channels) => {
@@ -553,7 +551,7 @@ const noticeView = (model: Model, h: H): Html =>
 const pageView = (model: Model, h: H): Html =>
   Option.match(currentChannel(model), {
     onNone: () =>
-      AsyncData.matchData(channelsRead(model.channels), {
+      AsyncData.matchData(channelsQuery.read(model.channels), {
         onEmpty: () => skeletonView(h, 2),
         onFailure: (error) => errorView(error, h),
         onData: () => emptyView("No channel has been used yet.", h),

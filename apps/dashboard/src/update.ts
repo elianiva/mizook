@@ -99,7 +99,7 @@ const goTo = (model: Model, href: string): UpdateReturn => ({
   commands: [NavigateInternal({ url: href })],
 });
 
-export const NavigateInternal = Command.define("NavigateInternal", {
+const NavigateInternal = Command.define("NavigateInternal", {
   args: { url: Schema.String },
   messages: [Message.CompletedNavigateInternal],
   execute: ({ url }) => pushUrl(url).pipe(Effect.as(Message.CompletedNavigateInternal())),
@@ -249,41 +249,22 @@ const runs = runsQuery.lift<Model, Message>({
 type UpdateReturn = Update.Return<Model, Message>;
 type Step = Update.Step<Model, Message>;
 
-const draftsOf = (route: AppRoute) =>
-  AppRoute.match<{ draftKind: string; draftSearch: string }>(route, {
-    Overview: () => ({ draftKind: "", draftSearch: "" }),
-    Log: ({ kind, q }) => ({ draftKind: textOf(kind), draftSearch: textOf(q) }),
-    Entry: () => ({ draftKind: "", draftSearch: "" }),
-    Memory: () => ({ draftKind: "", draftSearch: "" }),
-    Usage: () => ({ draftKind: "", draftSearch: "" }),
-    Schedules: () => ({ draftKind: "", draftSearch: "" }),
-    Agent: () => ({ draftKind: "", draftSearch: "" }),
-    Agents: () => ({ draftKind: "", draftSearch: "" }),
-    Profile: () => ({ draftKind: "", draftSearch: "" }),
-    Runs: () => ({ draftKind: "", draftSearch: "" }),
-    Settings: () => ({ draftKind: "", draftSearch: "" }),
-    Audit: () => ({ draftKind: "", draftSearch: "" }),
-    Artifacts: () => ({ draftKind: "", draftSearch: "" }),
-    NotFound: () => ({ draftKind: "", draftSearch: "" }),
-  });
+const searchOf = (route: AppRoute): string =>
+  Predicate.isTagged(route, "Log") ? textOf(route.q) : "";
 
 const setRoute =
   (route: AppRoute): Step =>
-  (model) => {
-    const drafts = draftsOf(route);
-    return {
-      model: modifyFields(model, {
-        route: () => route,
-        nav: () => NavState.Closed(),
-        armed: () => Confirmation.Resting(),
-        editor: () => Option.none(),
-        agentForm: () => Option.none(),
-        notice: () => Option.none(),
-        draftKind: () => drafts.draftKind,
-        draftSearch: () => drafts.draftSearch,
-      }),
-    };
-  };
+  (model) => ({
+    model: modifyFields(model, {
+      route: () => route,
+      nav: () => NavState.Closed(),
+      armed: () => Confirmation.Resting(),
+      editor: () => Option.none(),
+      agentForm: () => Option.none(),
+      notice: () => Option.none(),
+      draftSearch: () => searchOf(route),
+    }),
+  });
 
 const loadChannels: Step = (model) => channels.loadIfMissing(model);
 
@@ -333,37 +314,32 @@ const loadRoute: Step = (model) =>
       }),
   });
 
-type OverviewData = Overview;
-type ScheduleData = ScheduleRow;
-type ArtifactData = ArtifactRow;
-type ChannelData = Channel;
-
 /**
  * Optimistic writes: each helper changes what the page shows before the server answers.
  * The command that follows refetches either way, so the server's answer settles the value
  * and a refused write rolls back on its own.
  */
-const onOverview = (model: Model, channel: string, change: (o: OverviewData) => OverviewData) =>
+const onOverview = (model: Model, channel: string, change: (o: Overview) => Overview) =>
   modifyFields(model, {
-    overview: (query) => patchKeyed<OverviewData>()(query, channelKey({ channel }), change),
+    overview: (query) => patchKeyed<Overview>()(query, channelKey({ channel }), change),
   });
 const onSchedules = (
   model: Model,
   channel: string,
-  change: (rows: ReadonlyArray<ScheduleData>) => ReadonlyArray<ScheduleData>,
+  change: (rows: ReadonlyArray<ScheduleRow>) => ReadonlyArray<ScheduleRow>,
 ) =>
   modifyFields(model, {
     schedules: (query) =>
-      patchKeyed<ReadonlyArray<ScheduleData>>()(query, channelKey({ channel }), change),
+      patchKeyed<ReadonlyArray<ScheduleRow>>()(query, channelKey({ channel }), change),
   });
 const onArtifacts = (
   model: Model,
   channel: string,
-  change: (rows: ReadonlyArray<ArtifactData>) => ReadonlyArray<ArtifactData>,
+  change: (rows: ReadonlyArray<ArtifactRow>) => ReadonlyArray<ArtifactRow>,
 ) =>
   modifyFields(model, {
     artifacts: (query) =>
-      patchKeyed<ReadonlyArray<ArtifactData>>()(query, channelKey({ channel }), change),
+      patchKeyed<ReadonlyArray<ArtifactRow>>()(query, channelKey({ channel }), change),
   });
 const onAgents = (
   model: Model,
@@ -371,10 +347,10 @@ const onAgents = (
 ) => modifyFields(model, { agents: (query) => patch<ReadonlyArray<AgentRow>>()(query, change) });
 const onChannels = (
   model: Model,
-  change: (rows: ReadonlyArray<ChannelData>) => ReadonlyArray<ChannelData>,
+  change: (rows: ReadonlyArray<Channel>) => ReadonlyArray<Channel>,
 ) =>
   modifyFields(model, {
-    channels: (query) => patch<ReadonlyArray<ChannelData>>()(query, change),
+    channels: (query) => patch<ReadonlyArray<Channel>>()(query, change),
   });
 
 const withAction = (model: Model, channel: string, action: ActionKind, id: number): Model => {
@@ -441,14 +417,8 @@ const refreshAgents: Step = (model) =>
     loadRoute,
   ]);
 
-const navigate = (model: Model, route: AppRoute): UpdateReturn => ({
-  model,
-  commands: [NavigateInternal({ url: routeHref(route) })],
-});
-
 export const init: Runtime.RoutingApplicationInit<Model, Message> = (url: Url) => {
   const route = urlToAppRoute(url);
-  const drafts = draftsOf(route);
   const model = Model.make({
     route,
     channels: channelsQuery.init(),
@@ -464,8 +434,7 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url: Url) =
     intents: intentsQuery.init(),
     policies: policiesQuery.init(),
     runs: runsQuery.init(),
-    draftKind: drafts.draftKind,
-    draftSearch: drafts.draftSearch,
+    draftSearch: searchOf(route),
     summary: summaryQuery.init(),
     audit: auditQuery.init(),
     artifacts: artifactsQuery.init(),
@@ -479,7 +448,7 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url: Url) =
     nav: NavState.Closed(),
     notice: Option.none(),
     palette: paletteMachine.initial,
-    apple: typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform),
+    apple: /Mac|iPhone|iPad/.test(navigator.platform),
   });
   return Update.combine(model, [loadChannels, loadRoute]);
 };
@@ -754,23 +723,24 @@ const step = (model: Model, message: Message): UpdateReturn =>
         }),
       ),
 
-    SelectedChannel: ({ channel }) => navigate(model, routeOnChannel(model.route, channel)),
+    SelectedChannel: ({ channel }) => goTo(model, routeHref(routeOnChannel(model.route, channel))),
 
-    UpdatedKindDraft: ({ value }) => ({
-      model: modifyFields(model, { draftKind: () => value }),
-    }),
     UpdatedSearchDraft: ({ value }) => ({
       model: modifyFields(model, { draftSearch: () => value }),
     }),
     SubmittedFilter: () =>
-      navigate(
+      goTo(
         model,
-        AppRoute.Log({
-          channel: routeChannel(model.route),
-          kind: Option.liftPredicate(model.draftKind, (text) => text !== ""),
-          q: Option.liftPredicate(model.draftSearch.trim(), (text) => text !== ""),
-          before: Option.none(),
-        }),
+        routeHref(
+          AppRoute.Log({
+            channel: routeChannel(model.route),
+            kind: Predicate.isTagged(model.route, "Log")
+              ? Option.filter(model.route.kind, (text) => text !== "")
+              : Option.none(),
+            q: Option.liftPredicate(model.draftSearch.trim(), (text) => text !== ""),
+            before: Option.none(),
+          }),
+        ),
       ),
 
     ClickedRetry: () => Update.combine(model, [loadChannels, loadRoute]),

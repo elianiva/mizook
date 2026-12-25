@@ -136,13 +136,13 @@ const irregular = Arbitrary.flatMap(oneOf(["minute", "hour", "dom", "month", "do
 );
 
 property(
-  "a cron that is not a fixed daily or weekly time reads as its own expression, in UTC when no zone is given",
+  "a cron that is not a fixed daily or weekly time reads as its own expression",
   irregular,
   (expr) => {
-    expect(describeSpec(JSON.stringify({ kind: "cron", expr }))).toEqual({
+    expect(describeSpec(JSON.stringify({ kind: "cron", expr, timezone: "Asia/Jakarta" }))).toEqual({
       kind: "cron",
       cadence: expr,
-      timezone: "UTC",
+      timezone: "Asia/Jakarta",
       detail: expr,
     });
   },

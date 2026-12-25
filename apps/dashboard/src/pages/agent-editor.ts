@@ -295,20 +295,18 @@ const dateField = (at: number): string => new Date(at).toISOString().slice(0, 10
 
 const isDecision = Schema.is(Decision);
 
-const defaultFields = (kind: AgentKind): { readonly [key: string]: string } =>
-  kind === "profile"
-    ? { about: "", rules: "" }
-    : kind === "skills"
-      ? { name: "", description: "", body: "", pinned: "0" }
-      : kind === "intents"
-        ? {
-            description: "",
-            triggers: "",
-            expires: dateField(Date.now() + 90 * 86_400_000),
-            maxFires: "3",
-            cooldownHours: "24",
-          }
-        : { match: "", decision: "ask" };
+const defaultFields = (kind: Exclude<AgentKind, "profile">): { readonly [key: string]: string } =>
+  kind === "skills"
+    ? { name: "", description: "", body: "", pinned: "0" }
+    : kind === "intents"
+      ? {
+          description: "",
+          triggers: "",
+          expires: dateField(Date.now() + 90 * 86_400_000),
+          maxFires: "3",
+          cooldownHours: "24",
+        }
+      : { match: "", decision: "ask" };
 
 const fieldsFor = (
   model: Model,
@@ -380,7 +378,7 @@ const triggersOf = (text: string): string[] =>
     .map((trigger) => trigger.trim())
     .filter((trigger) => trigger !== "");
 
-const editOf = (editor: AgentEditor): AgentEdit | undefined => {
+const editOf = (editor: AgentEditor): AgentEdit => {
   const fields = editor.fields;
   switch (editor.kind) {
     case "profile":
@@ -538,7 +536,6 @@ export const saveEditor = (model: Model): UpdateReturn =>
     onNone: () => ({ model }),
     onSome: (editor) => {
       const edit = editOf(editor);
-      if (!edit) return { model };
       return Option.match(currentChannel(model), {
         onNone: () => ({ model }),
         onSome: (channel) => ({

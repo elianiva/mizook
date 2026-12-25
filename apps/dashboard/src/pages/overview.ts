@@ -226,9 +226,7 @@ const budgetAlert = (used: number, channel: Option.Option<string>, h: H): Html =
         ],
       );
 
-type OverviewData = Overview;
-
-const heroView = (data: OverviewData, budget: number, used: number, h: H): Html => {
+const heroView = (data: Overview, budget: number, used: number, h: H): Html => {
   const days = data.daily;
   const peak = Array.reduce(days, 0, (max, day) => Math.max(max, day.cost));
   const today = days[days.length - 1]?.cost ?? 0;
@@ -361,7 +359,7 @@ const heroView = (data: OverviewData, budget: number, used: number, h: H): Html 
 };
 
 /** What the operator must act on goes first: approvals and running turns. */
-const needsYouView = (model: Model, data: OverviewData, h: H): Html => {
+const needsYouView = (model: Model, data: Overview, h: H): Html => {
   const items = [
     ...Array.map(data.approvals, (approval) =>
       h.keyed("div")(

@@ -325,7 +325,7 @@ export type ActionKind = typeof ActionKind.Type;
 /** A refused or failed write. */
 export const ErrorReply = Schema.Struct({ error: Schema.String });
 
-/** A write that is done and says so in words for the dashboard to show. */
+/** A finished write, described in words. */
 export const SavedReply = Schema.Struct({ ok: Schema.Literal(true), said: Schema.String });
 
 /** An agent edit: saved, or refused with the reason. */

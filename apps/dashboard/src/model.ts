@@ -49,7 +49,6 @@ export const Model = Schema.Struct({
   intents: intentsQuery.Model,
   policies: policiesQuery.Model,
   runs: runsQuery.Model,
-  draftKind: Schema.String,
   draftSearch: Schema.String,
   summary: summaryQuery.Model,
   audit: auditQuery.Model,

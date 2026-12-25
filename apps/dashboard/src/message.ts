@@ -61,7 +61,6 @@ export const Message = defineMessageUnion({
   ClickedAgentManageDelete: { slug: Schema.String },
   FailedAgentManage: { reason: Schema.String, form: Schema.Option(AgentForm) },
   SelectedChannel: { channel: Schema.String },
-  UpdatedKindDraft: { value: Schema.String },
   UpdatedSearchDraft: { value: Schema.String },
   SubmittedFilter: {},
   ClickedRetry: {},

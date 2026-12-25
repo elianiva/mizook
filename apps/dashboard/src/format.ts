@@ -8,7 +8,7 @@ export const count = (value: number): string => value.toLocaleString("en-US");
 
 const ISO_DATE_AND_MINUTES_LENGTH = "2026-11-01T00:12".length;
 
-export const dateTime = (isoUtc: string): string =>
+const dateTime = (isoUtc: string): string =>
   isoUtc.slice(0, ISO_DATE_AND_MINUTES_LENGTH).replace("T", " ");
 
 export const epochDateTime = (epochMs: number): string =>
@@ -72,7 +72,7 @@ const dayNames = (field: string): string | undefined => {
   return days.every((day) => day !== undefined) ? days.join(", ") : undefined;
 };
 
-export interface SpecInfo {
+interface SpecInfo {
   readonly kind: "cron" | "once" | "watch" | "webhook" | "other";
   readonly cadence: string;
   readonly timezone: string;
@@ -97,43 +97,43 @@ export const describeSpec = (json: string): SpecInfo =>
   });
 
 const describeParsedSpec = (json: string, spec: Readonly<Record<string, unknown>>): SpecInfo => {
-  {
-    if (spec["kind"] === "cron" && typeof spec["expr"] === "string") {
-      const expr = spec["expr"];
-      const timezone =
-        typeof spec["timezone"] === "string" ? spec["timezone"] : DEFAULT_SPEC_TIMEZONE;
-      const [minute, hour, dom, month, dow] = expr.split(/\s+/);
-      const simple =
-        minute !== undefined &&
-        hour !== undefined &&
-        /^\d+$/.test(minute) &&
-        /^\d+$/.test(hour) &&
-        dom === "*" &&
-        month === "*" &&
-        dow !== undefined;
-      const days = simple ? dayNames(dow) : undefined;
-      return {
-        kind: "cron",
-        cadence: simple && days !== undefined ? `${days} at ${clock(minute, hour)}` : expr,
-        timezone,
-        detail: expr,
-      };
-    }
-    if (spec["kind"] === "once" && typeof spec["at"] === "string") {
-      return { kind: "once", cadence: "Once", timezone: "UTC", detail: spec["at"] };
-    }
-    if (spec["kind"] === "watch" && typeof spec["url"] === "string") {
-      const every = Number(spec["everyMinutes"]);
-      return {
-        kind: "watch",
-        cadence: `Watch every ${every >= 60 && every % 60 === 0 ? `${every / 60} h` : `${every} min`}`,
-        timezone: "UTC",
-        detail: spec["url"],
-      };
-    }
-    if (spec["kind"] === "webhook") {
-      return { kind: "webhook", cadence: "On its webhook link", timezone: "UTC", detail: "" };
-    }
+  if (
+    spec["kind"] === "cron" &&
+    typeof spec["expr"] === "string" &&
+    typeof spec["timezone"] === "string"
+  ) {
+    const expr = spec["expr"];
+    const [minute, hour, dom, month, dow] = expr.split(/\s+/);
+    const simple =
+      minute !== undefined &&
+      hour !== undefined &&
+      /^\d+$/.test(minute) &&
+      /^\d+$/.test(hour) &&
+      dom === "*" &&
+      month === "*" &&
+      dow !== undefined;
+    const days = simple ? dayNames(dow) : undefined;
+    return {
+      kind: "cron",
+      cadence: simple && days !== undefined ? `${days} at ${clock(minute, hour)}` : expr,
+      timezone: spec["timezone"],
+      detail: expr,
+    };
+  }
+  if (spec["kind"] === "once" && typeof spec["at"] === "string") {
+    return { kind: "once", cadence: "Once", timezone: "UTC", detail: spec["at"] };
+  }
+  if (spec["kind"] === "watch" && typeof spec["url"] === "string") {
+    const every = Number(spec["everyMinutes"]);
+    return {
+      kind: "watch",
+      cadence: `Watch every ${every >= 60 && every % 60 === 0 ? `${every / 60} h` : `${every} min`}`,
+      timezone: "UTC",
+      detail: spec["url"],
+    };
+  }
+  if (spec["kind"] === "webhook") {
+    return { kind: "webhook", cadence: "On its webhook link", timezone: "UTC", detail: "" };
   }
   return unrecognizedSpecShownAsIs(json);
 };

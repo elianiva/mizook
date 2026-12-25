@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Schema } from "effect";
 
 import { AgentKind, type AgentManagement } from "@mizook/admin-api";
 
@@ -46,5 +46,3 @@ export const managementOf = (form: AgentForm): AgentManagement => {
     tools: tools.length === 0 ? null : tools,
   };
 };
-
-export const maybeForm = (form: AgentForm): Option.Option<AgentForm> => Option.some(form);

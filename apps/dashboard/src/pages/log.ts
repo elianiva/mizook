@@ -63,13 +63,13 @@ const ui = {
 };
 
 /** Kind is a row of links, search runs on Enter: no Filter button to press. */
-const filterView = (model: Model, h: H): Html => {
+const filterView = (model: Model, selected: string, h: H): Html => {
   const channel = routeChannel(model.route);
   const kindLink = (kind: string, label: Html | string) =>
     h.a(
       [
         h.Class(ui.segment),
-        h.AriaCurrent(model.draftKind === kind ? "true" : "false"),
+        h.AriaCurrent(selected === kind ? "true" : "false"),
         h.Href(
           logRouter({
             channel,
@@ -136,7 +136,7 @@ export const logView = (model: Model, channel: string, h: H): Html => {
   return h.div(
     [h.Class(ui.page)],
     [
-      filterView(model, h),
+      filterView(model, kind, h),
       remote(
         logQuery.read(model.log, { channel, kind, q, before }),
         h,

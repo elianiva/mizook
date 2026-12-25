@@ -1,4 +1,4 @@
-import { Option, Schema, pipe } from "effect";
+import { Option, Predicate, Schema, pipe } from "effect";
 import { Route } from "foldkit";
 import { defineRouteUnion, int, literal, slash } from "foldkit/route";
 
@@ -137,22 +137,7 @@ const routeParser = Route.oneOf(
 export const urlToAppRoute = Route.parseUrlWithFallback(routeParser, AppRoute.NotFound);
 
 export const routeChannel = (route: AppRoute): Option.Option<string> =>
-  AppRoute.match<Option.Option<string>>(route, {
-    Overview: ({ channel }) => channel,
-    Log: ({ channel }) => channel,
-    Entry: ({ channel }) => channel,
-    Memory: ({ channel }) => channel,
-    Usage: ({ channel }) => channel,
-    Schedules: ({ channel }) => channel,
-    Agent: ({ channel }) => channel,
-    Agents: ({ channel }) => channel,
-    Profile: ({ channel }) => channel,
-    Runs: ({ channel }) => channel,
-    Settings: ({ channel }) => channel,
-    Audit: ({ channel }) => channel,
-    Artifacts: ({ channel }) => channel,
-    NotFound: () => Option.none(),
-  });
+  Predicate.isTagged(route, "NotFound") ? Option.none() : route.channel;
 
 export const routeHref = (route: AppRoute): string =>
   AppRoute.match<string>(route, {

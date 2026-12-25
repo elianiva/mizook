@@ -195,37 +195,7 @@ export const ui = {
     '&[aria-current="page"]': { backgroundColor: "accent", color: "bg" },
   }),
 
-  grid: css({
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(92px, 1fr))",
-    borderLeft: "1px solid {colors.border}",
-    borderTop: "1px solid {colors.border}",
-  }),
-  stat: css({
-    backgroundColor: "bg",
-    boxShadow: "1px 0 0 0 {colors.border}, 0 1px 0 0 {colors.border}",
-    padding: "14px 16px",
-    display: "flex",
-    flexDirection: "column",
-    gap: "4px",
-  }),
   statLabel: css({ color: "fgMuted", fontSize: "xs" }),
-  statValue: css({
-    fontSize: "xl",
-    fontWeight: "600",
-    letterSpacing: "tight",
-    fontVariantNumeric: "tabular-nums",
-    lineHeight: "1.15",
-  }),
-  budget: css({
-    display: "flex",
-    flexDirection: "column",
-    gap: "8px",
-    padding: "12px 16px",
-    border: "1px solid {colors.border}",
-    borderTop: "none",
-    backgroundColor: "bg",
-  }),
   tableWrap: css({
     border: "1px solid {colors.border}",
     overflow: "auto",
@@ -275,19 +245,6 @@ export const ui = {
   }),
   badge: css(badge),
   badgeUser: css(badge, { borderColor: "accent", color: "accent", "& svg": { color: "accent" } }),
-  list: css({
-    border: "1px solid {colors.border}",
-    backgroundColor: "bg",
-    maxHeight: "200px",
-    overflowY: "auto",
-  }),
-  listItem: css({
-    padding: "12px 16px",
-    display: "flex",
-    flexDirection: "column",
-    gap: "4px",
-    "& + &": { borderTop: "1px solid {colors.border}" },
-  }),
   empty: css({
     border: "1px dashed {colors.borderStrong}",
     padding: "20px",

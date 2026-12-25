@@ -11,7 +11,6 @@ import {
   paths,
   PublishedReply,
   Reads,
-  SavedReply,
   type ActionKind,
   type AgentEdit,
   type AgentManagement,
@@ -169,7 +168,7 @@ export const runsQuery = Query.define({
   args: channelArgs,
   data: Reads.runs,
   error: Schema.String,
-  execute: ({ channel }) => fetchJson(Reads.runs, "runs", { c: channel, limit: 25 }),
+  execute: ({ channel }) => fetchJson(Reads.runs, "runs", { c: channel }),
 });
 
 export const artifactsQuery = Query.define({
@@ -267,12 +266,6 @@ export const postAction = (
     channel,
   ).pipe(Effect.asVoid);
 
-const channelReplyOf = (reply: unknown): string =>
-  Option.match(Schema.decodeUnknownOption(SavedReply)(reply), {
-    onNone: () => "Saved.",
-    onSome: (saved) => saved.said,
-  });
-
 const publicLinkOf = (reply: unknown): string =>
   Option.match(Schema.decodeUnknownOption(PublishedReply)(reply), {
     onNone: () => "",
@@ -296,23 +289,23 @@ export const postSetting = (
   channel: string,
   key: SettingKey,
   value: string,
-): Effect.Effect<string, string> => {
+): Effect.Effect<void, string> => {
   const body: SettingInput = { value };
-  return postSameOrigin(paths.setting(key), channel, body).pipe(Effect.map(channelReplyOf));
+  return postSameOrigin(paths.setting(key), channel, body).pipe(Effect.asVoid);
 };
 
-export const postAgent = (channel: string, edit: AgentEdit): Effect.Effect<string, string> => {
+export const postAgent = (channel: string, edit: AgentEdit): Effect.Effect<void, string> => {
   const { kind, ...body } = edit;
-  return postSameOrigin(paths.edit(kind), channel, body).pipe(Effect.map(channelReplyOf));
+  return postSameOrigin(paths.edit(kind), channel, body).pipe(Effect.asVoid);
 };
 
 export const postManagedAgent = (
   op: AgentOp,
   slug: string,
   body: AgentManagement | undefined,
-): Effect.Effect<string, string> =>
+): Effect.Effect<void, string> =>
   postSameOrigin(
     op === "create" ? paths.newAgent : paths.agent(slug, op),
     undefined,
     body ?? {},
-  ).pipe(Effect.map(channelReplyOf));
+  ).pipe(Effect.asVoid);
