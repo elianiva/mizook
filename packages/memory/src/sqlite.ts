@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from "effect";
 import { StoreError } from "./errors.ts";
 import { Store } from "./store.ts";
-import type { Kind, Message, Node, PersistedViews, SearchHit, Snapshot } from "./types.ts";
+import type { Kind, Message, Node, PersistedViews } from "./types.ts";
 
 const SearchRow = Schema.Struct({
   i: Schema.Finite,
