@@ -67,9 +67,7 @@ const startTurn = async (
   );
   const stores = Layer.mergeAll(Skills.layer, Intents.layer, Usage.layer, WebThreads.layer);
   await Effect.runPromise(
-    Agent.use((agent) =>
-      agent.begin({ chatId: "telegram:1", threadId: "telegram:1", text: "hi", requestId: "r1" }),
-    ).pipe(
+    Agent.use((agent) => agent.begin({ chatId: "telegram:1", text: "hi", requestId: "r1" })).pipe(
       Effect.provide(
         Agent.layer.pipe(
           Layer.provide(Outbox.layer),

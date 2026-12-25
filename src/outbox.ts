@@ -20,10 +20,7 @@ export const typingPause = (text: string): Duration.Duration =>
 export class Outbox extends Context.Service<
   Outbox,
   {
-    attach(
-      sink: Sink,
-      options?: { readonly pace?: (threadId: string) => boolean },
-    ): Effect.Effect<void>;
+    attach(sink: Sink): Effect.Effect<void>;
     /**
      * Sends each bubble in turn and counts the ones that arrive. Stops at the first that does
      * not, and fails with how many did, so the model repeats none of them.
@@ -40,21 +37,15 @@ export class Outbox extends Context.Service<
     Effect.gen(function* () {
       const state = yield* State;
       let sink: Sink | undefined;
-      let pace: ((threadId: string) => boolean) | undefined;
       const key = (threadId: string) => `sent:${threadId}`;
       return Outbox.of({
-        attach: (next, options) =>
-          Effect.sync(() => {
-            sink = next;
-            pace = options?.pace;
-          }),
+        attach: (next) => Effect.sync(() => void (sink = next)),
         send: (threadId, texts) =>
           Effect.gen(function* () {
             const out = sink;
             if (!out) return yield* new ToolError({ reason: "the chat is not connected" });
-            const shouldPace = pace?.(threadId) ?? true;
             for (const [i, text] of texts.entries()) {
-              if (i > 0 && shouldPace) yield* Effect.sleep(typingPause(text));
+              if (i > 0) yield* Effect.sleep(typingPause(text));
               yield* out(threadId, text).pipe(
                 Effect.tapError((error) =>
                   Effect.logError(`message ${i + 1} of ${texts.length} did not arrive`, error),

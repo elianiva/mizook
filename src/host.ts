@@ -75,16 +75,16 @@ export const checkProfile = (
   return Effect.succeed({ about: text, rules: kept });
 };
 
-/** The profile as text, or "" when it is empty. */
+/** The profile as text, for a turn and for the user, or "" when it is empty. */
 export const describeProfile = (profile: Profile): string =>
   [
-    profile.about.trim() === "" ? "" : `About: ${profile.about.trim()}`,
+    profile.about.trim() === "" ? "" : `About the user: ${profile.about.trim()}`,
     profile.rules.length === 0
       ? ""
-      : `Rules:\n${profile.rules.map((rule) => `- ${rule}`).join("\n")}`,
+      : `Rules from the user:\n${profile.rules.map((rule) => `- ${rule}`).join("\n")}`,
   ]
     .filter((part) => part !== "")
-    .join("\n\n");
+    .join("\n");
 
 /** This agent, as the Hub knew it when the runtime was built. */
 export class Self extends Context.Service<Self, AgentInfo>()("mizook/Self") {}

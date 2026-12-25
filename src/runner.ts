@@ -84,14 +84,15 @@ export class Runner extends Context.Service<
       const runs = yield* Runs;
       const web = yield* Web;
       const targets = yield* Targets;
-      const nowDate = Effect.map(DateTime.now, (n) => new Date(DateTime.toEpochMillis(n)));
 
       const act = (a: Automation, triggerPayload: string | undefined, requestId: string) =>
         Effect.gen(function* () {
           const { action } = a;
           switch (action.kind) {
             case "turn": {
-              if (!(yield* automations.allow(yield* nowDate, FIRES_PER_HOUR, action.agent)))
+              if (
+                !(yield* automations.allow(yield* DateTime.nowAsDate, FIRES_PER_HOUR, action.agent))
+              )
                 return {
                   status: "skipped",
                   output: `over ${FIRES_PER_HOUR} fires an hour for this agent`,
@@ -158,7 +159,7 @@ export class Runner extends Context.Service<
         });
 
       const wake = Effect.gen(function* () {
-        for (const a of yield* automations.claim(yield* nowDate)) {
+        for (const a of yield* automations.claim(yield* DateTime.nowAsDate)) {
           const page = yield* changedPage(a);
           if (a.spec.kind === "watch" && page === undefined) continue;
           yield* fireAndRecordRun(a, page, `auto:${a.id}:${a.nextAt}`);
@@ -175,7 +176,7 @@ export class Runner extends Context.Service<
               return yield* new ActionError({ reason: `no agent ${action.agent}` });
             if (action.kind === "webhook" && !action.url.startsWith("https://"))
               return yield* new ActionError({ reason: "a webhook action needs an https url" });
-            return yield* automations.create(spec, action, yield* nowDate);
+            return yield* automations.create(spec, action, yield* DateTime.nowAsDate);
           }),
         wake,
         hook: (id, body) =>

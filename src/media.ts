@@ -1,3 +1,4 @@
+import { clipToolOutput } from "@mizook/memory";
 import { Context, Effect, Layer } from "effect";
 import { MediaError } from "./errors.ts";
 
@@ -12,7 +13,7 @@ export interface Extracted {
   readonly text: string;
 }
 
-export const MEDIA_LABEL = {
+const MEDIA_LABEL = {
   transcript: "Transcript",
   description: "Image",
   document: "Document",
@@ -47,20 +48,17 @@ export class Media extends Context.Service<
       Media,
       Media.of({
         extract: (input) => {
-          if (!ai || input.bytes.length === 0) return Effect.void.pipe(Effect.as(undefined));
-          const attempt = <A>(operation: string, f: () => Promise<A>) =>
-            Effect.tryPromise({
-              try: f,
-              catch: (cause) => new MediaError({ operation, cause }),
-            });
+          if (!ai || input.bytes.length === 0) return Effect.undefined;
+          const attempt = <A>(operation: string, maxBytes: number, f: () => Promise<A>) =>
+            input.bytes.length > maxBytes
+              ? Effect.fail(new MediaError({ operation, cause: "file is too large" }))
+              : Effect.tryPromise({
+                  try: f,
+                  catch: (cause) => new MediaError({ operation, cause }),
+                });
 
           if (isAudio(input)) {
-            if (input.bytes.length > MAX_AUDIO_BYTES) {
-              return Effect.fail(
-                new MediaError({ operation: "transcribe", cause: "file is too large" }),
-              );
-            }
-            return attempt("transcribe", async () => {
+            return attempt("transcribe", MAX_AUDIO_BYTES, async () => {
               const result = await ai.run("@cf/openai/whisper", {
                 audio: Array.from(input.bytes),
               });
@@ -70,12 +68,7 @@ export class Media extends Context.Service<
           }
 
           if (isImage(input)) {
-            if (input.bytes.length > MAX_IMAGE_BYTES) {
-              return Effect.fail(
-                new MediaError({ operation: "describe", cause: "file is too large" }),
-              );
-            }
-            return attempt("describe", async () => {
+            return attempt("describe", MAX_IMAGE_BYTES, async () => {
               const result = await ai.run("@cf/meta/llama-3.2-11b-vision-instruct", {
                 prompt:
                   "Describe this image for someone who cannot see it. Transcribe any text. Be concrete and short.",
@@ -88,12 +81,7 @@ export class Media extends Context.Service<
           }
 
           if (isDocument(input)) {
-            if (input.bytes.length > MAX_DOCUMENT_BYTES) {
-              return Effect.fail(
-                new MediaError({ operation: "convert", cause: "file is too large" }),
-              );
-            }
-            return attempt("convert", () =>
+            return attempt("convert", MAX_DOCUMENT_BYTES, () =>
               ai.toMarkdown({
                 name: input.name || "attachment",
                 blob: new Blob([new Uint8Array(input.bytes)], { type: input.contentType }),
@@ -111,8 +99,24 @@ export class Media extends Context.Service<
             );
           }
 
-          return Effect.void.pipe(Effect.as(undefined));
+          return Effect.undefined;
         },
       }),
     );
 }
+
+/** What the file kept at `key` says, labelled, or undefined for nothing. A failure only logs. */
+export const mediaText = (
+  media: Media["Service"],
+  key: string,
+  input: ExtractInput,
+  maxChars: number,
+): Effect.Effect<string | undefined> =>
+  media.extract(input).pipe(
+    Effect.map(
+      (found) => found && `${MEDIA_LABEL[found.kind]}:\n${clipToolOutput(found.text, maxChars)}`,
+    ),
+    Effect.catch((error) =>
+      Effect.logWarning(`media ${key} failed: ${error.message}`).pipe(Effect.as(undefined)),
+    ),
+  );

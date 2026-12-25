@@ -68,16 +68,8 @@ export class Durable extends Context.Service<
         const placeOf = (conversationId: ConversationId) =>
           Effect.map(
             Effect.orElseSucceed(state.turns, () => []),
-            (turns) => turns.find((t) => t.conversationId === conversationId)?.threadId,
+            (turns) => turns.find((t) => t.conversationId === conversationId)?.chatId,
           );
-
-        const codeOf = (args: unknown) =>
-          typeof args === "object" &&
-          args !== null &&
-          "code" in args &&
-          typeof args.code === "string"
-            ? args.code
-            : "";
 
         const sendToUser = defineTool({
           name: "send_to_user",
@@ -107,7 +99,8 @@ export class Durable extends Context.Service<
                     runProgram(
                       self.tools,
                       (name, input) => handlers.run(name, input, place),
-                      codeOf(args),
+                      // pi-durable checked the arguments against the tool's parameters.
+                      (args as { code: string }).code,
                     ),
                   ),
                 ),
@@ -119,8 +112,6 @@ export class Durable extends Context.Service<
           typeof content === "string"
             ? content
             : content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
-
-        const systemPrompt = memory.systemPrompt;
 
         // A model that takes images sees each one a message's notes name, next to
         // its note. A turn reads each image from R2 once, however many requests it makes.
@@ -159,7 +150,7 @@ export class Durable extends Context.Service<
 
         const extension = defineExtension({
           name: "memory",
-          sections: [section("prompt", () => systemPrompt, { tag: false })],
+          sections: [section("prompt", () => memory.systemPrompt, { tag: false })],
           tools: modelTools,
           hooks: [
             hook(GenerationTask, {

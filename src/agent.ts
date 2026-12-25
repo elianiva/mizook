@@ -17,7 +17,7 @@ import { Durable } from "./durable.ts";
 import { DurableError, type StateError } from "./errors.ts";
 import { formatDate } from "./format.ts";
 import { Handlers } from "./handlers.ts";
-import { EMPTY_PROFILE, GlobalSkills, isWebPlace, ProfileStore, type Profile } from "./host.ts";
+import { describeProfile, EMPTY_PROFILE, GlobalSkills, isWebPlace, ProfileStore } from "./host.ts";
 import { Intents, type Intent } from "./intents.ts";
 import { replyText } from "./reply-text.ts";
 import { Models } from "./models.ts";
@@ -31,25 +31,14 @@ export type AgentError = DurableError | StoreError | StateError;
 
 export interface Incoming {
   readonly chatId: string;
-  readonly threadId: string;
   readonly text: string;
   readonly where?: string;
   readonly requestId: string;
-  readonly source?: "user" | "scheduled" | "webhook" | "approval" | "test";
+  readonly source?: "user" | "scheduled" | "approval";
 }
 
 const textOf = (message: AssistantMessage | ToolResultMessage): string =>
   message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-
-const profileText = (profile: Profile): string =>
-  [
-    profile.about.trim() === "" ? "" : `About the user: ${profile.about.trim()}`,
-    profile.rules.length === 0
-      ? ""
-      : `Rules from the user:\n${profile.rules.map((rule) => `- ${rule}`).join("\n")}`,
-  ]
-    .filter((part) => part !== "")
-    .join("\n");
 
 const taggedWithPlace = (incoming: Incoming): string =>
   incoming.where === undefined ? incoming.text : `[in ${incoming.where}] ${incoming.text}`;
@@ -180,8 +169,7 @@ export class Agent extends Context.Service<
         Effect.orElseSucceed(() => EMPTY_PROFILE),
       );
 
-      const nowDate = Effect.map(DateTime.now, (n) => new Date(DateTime.toEpochMillis(n)));
-      const now = Effect.map(nowDate, (date) => formatDate(date, settings.timezone));
+      const now = Effect.map(DateTime.nowAsDate, (date) => formatDate(date, settings.timezone));
 
       const ENTRIES_PAGE_SIZE = 200;
 
@@ -320,12 +308,14 @@ export class Agent extends Context.Service<
         }
 
         const matchesIntents = (incoming.source ?? "user") === "user";
-        const woke = matchesIntents ? yield* intents.match(incoming.text, yield* nowDate) : [];
+        const woke = matchesIntents
+          ? yield* intents.match(incoming.text, yield* DateTime.nowAsDate)
+          : [];
         // A web thread's turn sees only that thread, and memory only when it searches.
         const isolated = isWebPlace(incoming.chatId);
         // What changes each turn goes last, so the provider caches the stable prefix.
         const turnContext = [
-          profileText(yield* profileOrEmpty),
+          describeProfile(yield* profileOrEmpty),
           skillCatalogue(yield* skills.index, yield* globalSkillsOrNone),
           isolated ? WEB_THREAD_NOTE : "",
           intentText(woke),
@@ -358,7 +348,6 @@ export class Agent extends Context.Service<
         turnInputs.set(conversation.id, turnText);
         const pendingTurn: PendingTurn = {
           chatId: incoming.chatId,
-          threadId: incoming.threadId,
           conversationId: conversation.id,
           requestId: incoming.requestId,
           text: said,
@@ -486,7 +475,7 @@ export class Agent extends Context.Service<
 
       const ask = Effect.fn("Agent.ask")(function* (question: string) {
         const view = yield* memory.renderView;
-        const turnContext = [`Now: ${yield* now}`, profileText(yield* profileOrEmpty)]
+        const turnContext = [`Now: ${yield* now}`, describeProfile(yield* profileOrEmpty)]
           .filter((part) => part !== "")
           .join("\n\n");
         const messages: Message[] = [

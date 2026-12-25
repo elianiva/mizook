@@ -5,7 +5,7 @@ import { Blobs } from "./blobs.ts";
 import { Browser } from "./browser.ts";
 import { ToolError } from "./errors.ts";
 import { Self } from "./host.ts";
-import { MEDIA_LABEL, Media } from "./media.ts";
+import { Media, mediaText } from "./media.ts";
 import { Web } from "./search.ts";
 import { defineTool, described } from "./tool.ts";
 
@@ -43,22 +43,16 @@ export const fileTools = [
           blob.contentType,
         );
         if (textual) return clipToolOutput(new TextDecoder().decode(blob.body));
-        const extracted = yield* (yield* Media)
-          .extract({
-            bytes: blob.body,
-            contentType: blob.contentType,
-            name: a.key.split("/").at(-1) ?? a.key,
-          })
-          .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning(`media ${a.key} failed: ${error.message}`).pipe(
-                Effect.as(undefined),
-              ),
-            ),
-          );
-        return extracted === undefined
-          ? `Binary file: ${blob.contentType}, ${blob.body.length} bytes. I cannot read its content.`
-          : `${MEDIA_LABEL[extracted.kind]}:\n${clipToolOutput(extracted.text, 16_000)}`;
+        const name = a.key.split("/").at(-1) ?? a.key;
+        return (
+          (yield* mediaText(
+            yield* Media,
+            a.key,
+            { bytes: blob.body, contentType: blob.contentType, name },
+            16_000,
+          )) ??
+          `Binary file: ${blob.contentType}, ${blob.body.length} bytes. I cannot read its content.`
+        );
       }),
   }),
 ];

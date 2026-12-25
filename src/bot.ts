@@ -19,7 +19,7 @@ import { Settings } from "./config.ts";
 import { TelegramError, type StateError } from "./errors.ts";
 import { Outbox } from "./outbox.ts";
 import { Approvals } from "./approvals.ts";
-import { MEDIA_LABEL, Media } from "./media.ts";
+import { Media, mediaText } from "./media.ts";
 import { Policies } from "./policies.ts";
 import { Executor } from "./executor.ts";
 import { Blobs } from "./blobs.ts";
@@ -57,7 +57,7 @@ export class Bot extends Context.Service<
       request: Request,
       waitUntil: (task: Promise<unknown>) => void,
     ): Effect.Effect<Response, TelegramError>;
-    readonly recover: Effect.Effect<number, AgentError | TelegramError>;
+    readonly recover: Effect.Effect<void, AgentError | TelegramError>;
     turn(
       place: string,
       text: string,
@@ -168,23 +168,12 @@ export class Bot extends Context.Service<
       }) =>
         Effect.gen(function* () {
           const note = plainAttachmentNote({ ...file, size: file.bytes.length });
-          const extracted = yield* media
-            .extract({
-              bytes: file.bytes,
-              contentType: file.contentType,
-              name: file.name,
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning(`media ${file.key} failed: ${error.message}`).pipe(
-                  Effect.as(undefined),
-                ),
-              ),
-            );
-          return extracted === undefined
-            ? note
-            : `${note}\n${MEDIA_LABEL[extracted.kind]}:\n${clipToolOutput(extracted.text, MAX_EXTRACTED_MEDIA_CHARS)}`;
+          const text = yield* mediaText(media, file.key, file, MAX_EXTRACTED_MEDIA_CHARS);
+          return text === undefined ? note : `${note}\n${text}`;
         });
+
+      const plainStoredNote = ({ key, name, type, size }: Attachment) =>
+        plainAttachmentNote({ key, name, contentType: type, kind: "image", size });
 
       const storedAttachmentNote = (attachment: Attachment) =>
         Effect.gen(function* () {
@@ -197,19 +186,11 @@ export class Bot extends Context.Service<
                 ),
               ),
             );
-          if (blob === undefined) {
-            return `${plainAttachmentNote({
-              key: attachment.key,
-              name: attachment.name,
-              contentType: attachment.type,
-              kind: "image",
-              size: attachment.size,
-            })} (missing)`;
-          }
+          if (blob === undefined) return `${plainStoredNote(attachment)} (missing)`;
           return yield* attachmentNote({
             key: attachment.key,
             name: attachment.name,
-            contentType: attachment.type || blob.contentType,
+            contentType: attachment.type,
             kind: "image",
             bytes: blob.body,
           });
@@ -228,9 +209,7 @@ export class Bot extends Context.Service<
       const deliver = (threadId: string, text: string): Effect.Effect<void, TelegramError> =>
         isWebPlace(threadId) ? postToWeb(threadId, text) : post(threadId, text);
 
-      yield* outbox.attach(deliver, {
-        pace: (place) => !isWebPlace(place),
-      });
+      yield* outbox.attach(deliver);
 
       const keepTyping = (threadId: string) =>
         isWebPlace(threadId)
@@ -292,22 +271,17 @@ export class Bot extends Context.Service<
           }
         });
 
-      const waitForAnswerAndPost = (
-        chatId: string,
-        threadId: string,
-        typingStarted = false,
-        renameFrom?: string,
-      ) =>
+      const waitForAnswerAndPost = (place: string, typingStarted = false, renameFrom?: string) =>
         Effect.gen(function* () {
-          if (!typingStarted) yield* keepTyping(threadId);
-          const reply = yield* agent.finish(chatId);
-          if (reply.trim() !== "") yield* deliver(threadId, reply);
-          yield* postApprovalCards(threadId);
-          if (isWebPlace(threadId)) {
+          if (!typingStarted) yield* keepTyping(place);
+          const reply = yield* agent.finish(place);
+          if (reply.trim() !== "") yield* deliver(place, reply);
+          yield* postApprovalCards(place);
+          if (isWebPlace(place)) {
             if (renameFrom !== undefined) {
-              yield* agent.title(chatId).pipe(
+              yield* agent.title(place).pipe(
                 Effect.flatMap((title) =>
-                  title === "" ? Effect.void : webChat.autoTitle(threadId, title, renameFrom),
+                  title === "" ? Effect.void : webChat.autoTitle(place, title, renameFrom),
                 ),
                 Effect.catchCause((cause) =>
                   Effect.logWarning("naming a web thread failed", cause),
@@ -348,6 +322,9 @@ export class Bot extends Context.Service<
         );
       };
 
+      const quoteOf = (name: string | undefined, text: string) =>
+        `[replying to ${name || "an earlier message"}: ${clipToolOutput(text, MAX_QUOTED_CHARS)}]`;
+
       const handleMessage = Effect.fn("Bot.message")(function* (thread: Thread, message: Message) {
         const userId = String(message.author.userId);
         if (message.author.isMe) return;
@@ -384,11 +361,10 @@ export class Bot extends Context.Service<
         }
         const replied = message.replyTo;
         const quotedSoAgentSeesWhatIsAnswered = replied
-          ? `[replying to ${replied.author.userName || "an earlier message"}: ${
-              replied.text.trim() === ""
-                ? `${replied.attachments.length} attachment(s)`
-                : clipToolOutput(replied.text.trim(), MAX_QUOTED_CHARS)
-            }]`
+          ? quoteOf(
+              replied.author.userName,
+              replied.text.trim() || `${replied.attachments.length} attachment(s)`,
+            )
           : "";
         const joined = [quotedSoAgentSeesWhatIsAnswered, typed, ...notesOfFiles]
           .filter((part) => part !== "")
@@ -405,6 +381,15 @@ export class Bot extends Context.Service<
         }
         yield* converse(thread.id, joined, message.id);
       }, Effect.scoped);
+
+      /** Why no turn may start now, or undefined while the last day's spend is under the budget. */
+      const budgetRefusal = Effect.gen(function* () {
+        if (!(settings.budgetDaily > 0)) return undefined;
+        const spent = yield* usage.spentSince(Date.now() - DAY_MS);
+        return spent >= settings.budgetDaily
+          ? `Daily budget reached (${spent.toFixed(2)} of ${settings.budgetDaily}). Raise it with /budget.`
+          : undefined;
+      });
 
       const converse = Effect.fn("Bot.converse")(function* (
         place: string,
@@ -424,27 +409,21 @@ export class Bot extends Context.Service<
         if (!turnIsRunningSoMessageFoldsIntoIt) {
           text = yield* joinBurst(place, text);
         }
-        if (settings.budgetDaily > 0) {
-          const spent = yield* usage.spentSince(Date.now() - DAY_MS);
-          if (spent >= settings.budgetDaily) {
-            yield* post(
-              place,
-              `Daily budget reached (${spent.toFixed(2)} of ${settings.budgetDaily}). Raise it with /budget.`,
-            );
-            return;
-          }
+        const overBudget = yield* budgetRefusal;
+        if (overBudget !== undefined) {
+          yield* post(place, overBudget);
+          return;
         }
         yield* holdChat(place);
         yield* keepTyping(place);
         const started = yield* agent.begin({
           chatId: place,
-          threadId: place,
           text,
           where: yield* agents.placeLabel(place),
           requestId: `${place}:${messageId}`,
         });
         if (started === "folded") return;
-        yield* waitForAnswerAndPost(place, place, true);
+        yield* waitForAnswerAndPost(place, true);
       }, Effect.scoped);
 
       const resolvePlace = (place: string) =>
@@ -462,23 +441,17 @@ export class Bot extends Context.Service<
       const startTurn = (
         text: string,
         requestId: string,
-        source: "scheduled" | "approval" | "user",
+        source: "scheduled" | "approval",
         place: string,
       ) =>
         Effect.gen(function* () {
-          const threadId = yield* resolvePlace(place);
+          const chatId = yield* resolvePlace(place);
           return yield* Effect.scoped(
             Effect.gen(function* () {
-              yield* holdChat(threadId);
-              const started = yield* agent.begin({
-                chatId: threadId,
-                threadId,
-                text,
-                requestId,
-                source,
-              });
+              yield* holdChat(chatId);
+              const started = yield* agent.begin({ chatId, text, requestId, source });
               if (started === "folded") return "(folded into the turn already running there)";
-              return yield* waitForAnswerAndPost(threadId, threadId);
+              return yield* waitForAnswerAndPost(chatId);
             }),
           );
         });
@@ -492,14 +465,8 @@ export class Bot extends Context.Service<
         attachments: ReadonlyArray<Attachment>,
       ): Effect.Effect<WebTurnResult, AgentError | StateError | TelegramError> =>
         Effect.gen(function* () {
-          if (settings.budgetDaily > 0) {
-            const spent = yield* usage.spentSince(Date.now() - DAY_MS);
-            if (spent >= settings.budgetDaily)
-              return {
-                ok: false as const,
-                reason: `Daily budget reached (${spent.toFixed(2)} of ${settings.budgetDaily}). Raise it with /budget.`,
-              };
-          }
+          const overBudget = yield* budgetRefusal;
+          if (overBudget !== undefined) return { ok: false as const, reason: overBudget };
           // Describing four images can take a few seconds. The note keeps the
           // key either way, so `files.read` can describe one later.
           const attachmentNotes = yield* Effect.forEach(attachments, storedAttachmentNote, {
@@ -507,22 +474,10 @@ export class Bot extends Context.Service<
           }).pipe(
             Effect.timeoutOrElse({
               duration: Duration.seconds(10),
-              orElse: () =>
-                Effect.succeed(
-                  attachments.map((attachment) =>
-                    plainAttachmentNote({
-                      key: attachment.key,
-                      name: attachment.name,
-                      contentType: attachment.type,
-                      kind: "image",
-                      size: attachment.size,
-                    }),
-                  ),
-                ),
+              orElse: () => Effect.succeed(attachments.map(plainStoredNote)),
             }),
           );
           const said = [...attachmentNotes, text.trim()].filter((part) => part !== "").join("\n");
-          if (said === "") return { ok: false as const, reason: "Say something first." };
           // The source rolls back a send that outlasts its turn, but not this call, and the
           // browser then sends the same request again. The first copy already reached the agent.
           if (!(yield* state.firstSeen(`${place}:${requestId}`))) {
@@ -535,18 +490,16 @@ export class Bot extends Context.Service<
           }
           const started = yield* agent.begin({
             chatId: place,
-            threadId: place,
             text: said,
             where,
             requestId: `${place}:${requestId}`,
-            source: "user",
           });
           if (started === "folded") return { ok: true as const, folded: true, running: true };
           yield* Effect.forkDetach(
             Effect.scoped(
               Effect.andThen(
                 holdChat(place),
-                waitForAnswerAndPost(place, place, false, first ? where : undefined),
+                waitForAnswerAndPost(place, false, first ? where : undefined),
               ),
             ).pipe(
               Effect.catchCause((cause) =>
@@ -691,10 +644,7 @@ export class Bot extends Context.Service<
           yield* reactWithReceipt(place, messageId);
           const replied = raw.reply_to_message;
           const repliedText = (replied?.text ?? replied?.caption ?? "").trim();
-          const quoted =
-            repliedText === ""
-              ? ""
-              : `[replying to ${replied?.from?.username ?? "an earlier message"}: ${clipToolOutput(repliedText, MAX_QUOTED_CHARS)}]`;
+          const quoted = repliedText === "" ? "" : quoteOf(replied?.from?.username, repliedText);
           const said = [quoted, event.text.trim()].filter((part) => part !== "").join("\n");
           if (said === "") {
             yield* post(place, `Say something after /${self.slug}, or use it as a reply.`);
@@ -741,17 +691,13 @@ export class Bot extends Context.Service<
           for (const turn of turns) {
             if (!isOrphanOfRestart(turn.chatId)) continue;
             yield* Effect.scoped(
-              Effect.andThen(
-                holdChat(turn.chatId),
-                waitForAnswerAndPost(turn.chatId, turn.threadId),
-              ),
+              Effect.andThen(holdChat(turn.chatId), waitForAnswerAndPost(turn.chatId)),
             ).pipe(
               Effect.catchCause((cause) =>
                 Effect.logError(`recovering the turn of ${turn.chatId} failed`, cause),
               ),
             );
           }
-          return (yield* agent.pending).length;
         }),
       });
     }),

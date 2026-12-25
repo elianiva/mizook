@@ -6,7 +6,6 @@ import { Sql } from "./sql.ts";
 
 export interface PendingTurn {
   readonly chatId: string;
-  readonly threadId: string;
   readonly conversationId: ConversationId;
   readonly requestId: string;
   readonly text: string;
@@ -16,7 +15,6 @@ export interface PendingTurn {
 
 const Row = Schema.Struct({
   chat_id: Schema.String,
-  thread_id: Schema.String,
   conversation_id: Schema.Finite,
   request_id: Schema.String,
   text: Schema.String,
@@ -26,7 +24,6 @@ const Row = Schema.Struct({
 
 const toTurn = (row: typeof Row.Type): PendingTurn => ({
   chatId: row.chat_id,
-  threadId: row.thread_id,
   conversationId: row.conversation_id as ConversationId,
   requestId: row.request_id,
   text: row.text,
@@ -149,7 +146,8 @@ export class State extends Context.Service<
                  request_id = excluded.request_id, text = excluded.text,
                  submissions = excluded.submissions, logged = excluded.logged`,
               t.chatId,
-              t.threadId,
+              // The column predates places and takes no null.
+              t.chatId,
               t.conversationId,
               t.requestId,
               t.text,
