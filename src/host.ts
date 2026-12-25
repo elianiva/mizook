@@ -99,7 +99,8 @@ export class Agents extends Context.Service<
     createAgent(spec: AgentSpec): Effect.Effect<AgentChange>;
     updateAgent(key: string, patch: Partial<AgentSpec>): Effect.Effect<AgentChange>;
     deleteAgent(key: string): Effect.Effect<AgentChange>;
-    setAgentSetting(doName: string, key: string, value: string): Effect.Effect<void>;
+    /** Saves an agent's setting, or clears it when undefined. */
+    setAgentSetting(doName: string, key: string, value: string | undefined): Effect.Effect<void>;
     /** Rebuilds an agent's runtime after its reply; this agent's own when `doName` is its own. */
     reloadAgent(doName: string): Effect.Effect<void>;
     ask(agent: string, question: string): Effect.Effect<string, ToolError>;

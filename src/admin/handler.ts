@@ -13,6 +13,7 @@ import {
   type Summary,
 } from "@mizook/admin-api";
 import { Effect, Option, Predicate, Schema } from "effect";
+import { AgentAction, changeAgent } from "../agent-manage.ts";
 import type { Env } from "../env.ts";
 import type { AgentInfo } from "../host.ts";
 import { KIND_TYPES } from "../artifact-render.ts";
@@ -193,9 +194,6 @@ const bodyOf = (request: Request): Promise<unknown> =>
 const isSameOriginScriptRequest = (request: Request, url: URL) =>
   request.headers.get(CSRF_HEADER) === CSRF_VALUE && request.headers.get("origin") === url.origin;
 
-const isStringList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === "string");
-
 /** Creates, changes or deletes an agent, with the same rules as `tools.agents.manage`. */
 const manageAgent = async (
   env: Env,
@@ -204,41 +202,31 @@ const manageAgent = async (
   slug: string,
   input: unknown,
 ): Promise<Response> => {
+  const { slug: givenSlug, ...rest } = Predicate.isObject(input) ? input : {};
+  const action = Schema.decodeUnknownOption(AgentAction)({
+    ...rest,
+    op,
+    slug: op === "create" ? givenSlug : slug,
+    ...(op === "update" && givenSlug !== undefined && { newSlug: givenSlug }),
+  });
+  if (Option.isNone(action)) return json({ error: "bad request" }, 400);
   const hub = hubObject(env);
-  const body = (Predicate.isObject(input) ? input : {}) as Record<string, unknown>;
-  const text = (key: string) => (typeof body[key] === "string" ? (body[key] as string) : undefined);
-  const toolsGiven = "tools" in body;
-  if (toolsGiven && body["tools"] !== null && !isStringList(body["tools"]))
-    return json({ error: "bad request" }, 400);
-  const tools = toolsGiven ? (body["tools"] as string[] | null) : undefined;
-  const model = text("model")?.trim();
-  const badModel = model === undefined || model === "" ? undefined : settingRefusal("model", model);
-  if (badModel) return json({ error: badModel }, 400);
-
-  const change =
-    op === "create"
-      ? await hub.createAgent({
-          slug: text("slug") ?? "",
-          name: text("name") ?? text("slug") ?? "",
-          role: text("role") ?? "",
-          persona: text("persona") ?? "",
-          ...(tools !== undefined && { tools }),
-        })
-      : op === "update"
-        ? await hub.updateAgent(slug, {
-            ...(text("slug") !== undefined && { slug: text("slug")! }),
-            ...(text("name") !== undefined && { name: text("name")! }),
-            ...(text("role") !== undefined && { role: text("role")! }),
-            ...(text("persona") !== undefined && { persona: text("persona")! }),
-            ...(tools !== undefined && { tools }),
-          })
-        : await hub.deleteAgent(slug);
+  const change = await Effect.runPromise(
+    changeAgent(
+      {
+        createAgent: (spec) => Effect.promise(() => hub.createAgent(spec)),
+        updateAgent: (key, patch) => Effect.promise(() => hub.updateAgent(key, patch)),
+        deleteAgent: (key) => Effect.promise(() => hub.deleteAgent(key)),
+        setAgentSetting: (doName, key, value) =>
+          Effect.promise(() => agentObject(env, doName).setting(who, key, value)),
+        reloadAgent: (doName) => Effect.promise(() => agentObject(env, doName).reload()),
+      },
+      action.value,
+    ),
+  );
   if (!change.ok) return json({ error: change.error }, 400);
-  const agent = change.agent;
+  const { agent } = change;
   if (op === "delete") return json({ ok: true, said: `Deleted /${agent.slug}.` });
-  const rpc = agentObject(env, agent.doName);
-  if (model !== undefined) await rpc.setting(who, "model", model === "" ? undefined : model);
-  if (op === "update") await rpc.reload();
   return json({
     ok: true,
     said: `${op === "create" ? "Created" : "Saved"} /${agent.slug} (${agent.name}).`,

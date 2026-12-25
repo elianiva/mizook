@@ -1,7 +1,7 @@
 import { Reads, type ReadPage } from "@mizook/admin-api";
 import { Arbitrary, Schema } from "effect";
 import { DatabaseSync } from "node:sqlite";
-import { beforeEach, expect, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { handleAdmin } from "../src/admin/handler.ts";
 import { overview } from "../src/admin/read.ts";
 import type { Env } from "../src/env.ts";
@@ -665,6 +665,66 @@ property(
   },
   { runs: 60 },
 );
+
+const agentChanges = () => {
+  const calls: unknown[][] = [];
+  const changed = (slug: string) => ({
+    ok: true,
+    agent: agentInfo({ id: "a1", slug, name: "A", lastActive: 0 }),
+  });
+  const env: Partial<Env> = {
+    ...world([], [], (doName) => ({
+      setting: async (...args: unknown[]) => (calls.push(["setting", doName, ...args]), "saved"),
+      reload: async () => void calls.push(["reload", doName]),
+    })),
+    Hub: {
+      getByName: () => ({
+        createAgent: async (spec: { slug: string }) => (
+          calls.push(["create", spec]),
+          changed(spec.slug)
+        ),
+        updateAgent: async (key: string, patch: object) => (
+          calls.push(["update", key, patch]),
+          changed(key)
+        ),
+        deleteAgent: async (key: string) => (calls.push(["delete", key]), changed(key)),
+      }),
+    } as never,
+  };
+  return { env, calls };
+};
+
+test("an agent saved from the dashboard sets its model as the signed-in user, and a blank one clears it", async () => {
+  const { env, calls } = agentChanges();
+  const body = { slug: "grok", name: "Grok", role: "", persona: "", tools: null };
+  const made = await post(env, "/admin/api/agents", JSON.stringify({ ...body, model: " m1 " }));
+  expect(await made.json()).toEqual({ ok: true, said: "Created /grok (A)." });
+  const saved = await post(
+    env,
+    "/admin/api/agents/grok/update",
+    JSON.stringify({ ...body, model: "" }),
+  );
+  expect(await saved.json()).toEqual({ ok: true, said: "Saved /grok (A)." });
+  expect(calls).toEqual([
+    ["create", body],
+    ["setting", "agent:a1", EMAIL, "model", "m1"],
+    ["update", "grok", body],
+    ["setting", "agent:a1", EMAIL, "model", undefined],
+    ["reload", "agent:a1"],
+  ]);
+});
+
+test("an agent with a bad model id or bad tools is a 400 that changes nothing", async () => {
+  const { env, calls } = agentChanges();
+  for (const body of [
+    { slug: "grok", model: "not a model!" },
+    { slug: "grok", tools: "all" },
+    { slug: "grok", tools: [1] },
+  ])
+    for (const path of ["/admin/api/agents", "/admin/api/agents/grok/update"])
+      expect((await post(env, path, JSON.stringify(body))).status).toBe(400);
+  expect(calls).toEqual([]);
+});
 
 const BUDGETS = [
   [undefined, 0],

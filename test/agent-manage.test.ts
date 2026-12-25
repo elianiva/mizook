@@ -46,7 +46,19 @@ const apply = (json: string, fail: string | undefined) => {
   return applyAgentAction(agents, json).pipe(Effect.map((said) => ({ said, calls })));
 };
 
-const action = Arbitrary.schema(AgentAction);
+const model = Arbitrary.schema(
+  Schema.Literals(["m1", "vendor/model-2.5:free", " padded ", "", "  "]),
+);
+const action = Arbitrary.all({
+  fields: Arbitrary.schema(AgentAction),
+  hasModel: Arbitrary.schema(Schema.Boolean),
+  model,
+}).pipe(
+  Arbitrary.map(({ fields: { model: _, ...fields }, hasModel, model }): AgentAction => ({
+    ...fields,
+    ...(hasModel && { model }),
+  })),
+);
 
 const failure = Arbitrary.all({
   fails: Arbitrary.schema(Schema.Boolean),
@@ -95,10 +107,24 @@ property(
             ];
       expect(calls).toEqual([
         first,
-        ...(a.model === undefined ? [] : [["set", doName, "model", a.model]]),
+        ...(a.model === undefined ? [] : [["set", doName, "model", a.model.trim() || undefined]]),
         ...(a.op === "update" ? [["reload", doName]] : []),
       ]);
       expect(said).toBe(`${a.op === "create" ? "Created" : "Changed"} /${slug} (${name}).`);
+    }),
+);
+
+property(
+  "a model id the settings refuse fails with the reason and changes nothing",
+  Arbitrary.all({
+    a: action.pipe(Arbitrary.filter((a) => a.op !== "delete")),
+    model: Arbitrary.schema(Schema.Literals(["not a model!", "a b", "m".repeat(121)])),
+  }),
+  ({ a, model }) =>
+    Effect.gen(function* () {
+      const { said, calls } = yield* apply(encodeAgentAction({ ...a, model }), undefined);
+      expect(said).toBe("It failed: That is not a model id.");
+      expect(calls).toEqual([]);
     }),
 );
 
@@ -108,7 +134,7 @@ property(
   ({ a, error }) =>
     Effect.gen(function* () {
       const { said, calls } = yield* apply(encodeAgentAction(a), error);
-      expect(said).toBe(`It failed: ${error}.`);
+      expect(said).toBe(`It failed: ${error.replace(/\.$/, "")}.`);
       expect(calls).toHaveLength(1);
       expect(calls[0]![0]).toBe(a.op);
     }),

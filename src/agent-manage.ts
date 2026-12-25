@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
-import type { Agents } from "./host.ts";
+import type { AgentChange, Agents } from "./host.ts";
+import { settingRefusal } from "./state.ts";
 
 export const AgentAction = Schema.Struct({
   op: Schema.Literals(["create", "update", "delete"]),
@@ -34,9 +35,22 @@ export const describeAgentAction = (a: AgentAction): string => {
       : `Delete agent /${a.slug} and everything it remembers`;
 };
 
-export const applyAgentAction = (agents: Agents["Service"], json: string) =>
+/**
+ * Creates, changes or deletes an agent, with its model. A blank model goes back to the default,
+ * and a model id the settings refuse leaves the agent as it was.
+ */
+export const changeAgent = (
+  agents: Pick<
+    Agents["Service"],
+    "createAgent" | "updateAgent" | "deleteAgent" | "setAgentSetting" | "reloadAgent"
+  >,
+  a: AgentAction,
+): Effect.Effect<AgentChange> =>
   Effect.gen(function* () {
-    const a = yield* decodeAgentAction(json);
+    if (a.op === "delete") return yield* agents.deleteAgent(a.slug);
+    const model = a.model?.trim();
+    const refusal = model ? settingRefusal("model", model) : undefined;
+    if (refusal !== undefined) return { ok: false, error: refusal };
     const change =
       a.op === "create"
         ? yield* agents.createAgent({
@@ -46,20 +60,27 @@ export const applyAgentAction = (agents: Agents["Service"], json: string) =>
             persona: a.persona ?? "",
             ...(a.tools !== undefined && { tools: a.tools }),
           })
-        : a.op === "update"
-          ? yield* agents.updateAgent(a.slug, {
-              ...(a.newSlug !== undefined && { slug: a.newSlug }),
-              ...(a.name !== undefined && { name: a.name }),
-              ...(a.role !== undefined && { role: a.role }),
-              ...(a.persona !== undefined && { persona: a.persona }),
-              ...(a.tools !== undefined && { tools: a.tools }),
-            })
-          : yield* agents.deleteAgent(a.slug);
-    if (!change.ok) return `It failed: ${change.error}.`;
+        : yield* agents.updateAgent(a.slug, {
+            ...(a.newSlug !== undefined && { slug: a.newSlug }),
+            ...(a.name !== undefined && { name: a.name }),
+            ...(a.role !== undefined && { role: a.role }),
+            ...(a.persona !== undefined && { persona: a.persona }),
+            ...(a.tools !== undefined && { tools: a.tools }),
+          });
+    if (!change.ok) return change;
+    const { doName } = change.agent;
+    if (model !== undefined) yield* agents.setAgentSetting(doName, "model", model || undefined);
+    const runningAgentMustRereadConfig = a.op === "update";
+    if (runningAgentMustRereadConfig) yield* agents.reloadAgent(doName);
+    return change;
+  });
+
+export const applyAgentAction = (agents: Agents["Service"], json: string) =>
+  Effect.gen(function* () {
+    const a = yield* decodeAgentAction(json);
+    const change = yield* changeAgent(agents, a);
+    if (!change.ok) return `It failed: ${change.error.replace(/\.$/, "")}.`;
     const agent = change.agent;
     if (a.op === "delete") return `Deleted /${agent.slug}.`;
-    if (a.model !== undefined) yield* agents.setAgentSetting(agent.doName, "model", a.model);
-    const runningAgentMustRereadConfig = a.op === "update";
-    if (runningAgentMustRereadConfig) yield* agents.reloadAgent(agent.doName);
     return `${a.op === "create" ? "Created" : "Changed"} /${agent.slug} (${agent.name}).`;
   }).pipe(Effect.catch((error) => Effect.succeed(`It failed: ${String(error)}.`)));
