@@ -162,6 +162,21 @@ export const applyEvent = (state: ChatState, event: ChatEvent): ChatState =>
     Agents: ({ agents, defaultAgent }) => ({ ...state, agents, defaultAgent }),
   });
 
+/** A thread as `create` makes it, in the browser at once and then in the source. */
+export const newThread = (
+  id: string,
+  agent: ThreadSummary["agent"],
+  at: number,
+): ThreadSummary => ({
+  id,
+  title: "New chat",
+  preview: "",
+  created: at,
+  updated: at,
+  agent: { id: agent.id, slug: agent.slug, name: agent.name },
+  archived: false,
+});
+
 const optimistic = {
   create: (state: ChatState, payload: { readonly id: string; readonly agent?: string }) => {
     if (state.threads.some((thread) => thread.id === payload.id)) return state;
@@ -170,16 +185,7 @@ const optimistic = {
       state.agents.find((candidate) => candidate.slug === state.defaultAgent.slug) ??
       state.agents[0];
     if (agent === undefined) return state;
-    const at = Date.now();
-    return withThread(state, {
-      id: payload.id,
-      title: "New chat",
-      preview: "",
-      created: at,
-      updated: at,
-      agent: { id: agent.id, slug: agent.slug, name: agent.name },
-      archived: false,
-    });
+    return withThread(state, newThread(payload.id, agent, Date.now()));
   },
   rename: (state: ChatState, payload: { readonly threadId: string; readonly title: string }) => {
     const thread = state.threads.find((candidate) => candidate.id === payload.threadId);

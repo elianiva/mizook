@@ -4,6 +4,7 @@ import {
   ChatState,
   ThreadSummary,
   WebChat,
+  newThread,
   previewOf,
   titleOf,
   withThread,
@@ -105,11 +106,7 @@ const migrate = ({ state }: { readonly state: Schema.Json; readonly fromVersion:
     } satisfies ServerState;
   });
 
-const updatedThread = (
-  state: ServerState,
-  thread: ThreadSummary,
-  result: { thread: ThreadSummary },
-) =>
+const updatedThread = <A>(state: ServerState, thread: ThreadSummary, result: A) =>
   Server.commit({
     state: { ...state, chat: withThread(state.chat, thread) },
     events: [ChatEvent.cases.Thread.make({ thread })],
@@ -129,16 +126,7 @@ const create = (state: ServerState, payload: { readonly id: string; readonly age
           state.chat.agents[0])
         : state.chat.agents.find((candidate) => candidate.slug === payload.agent);
     if (agent === undefined) return yield* Effect.fail({ reason: "No agent called that." });
-    const at = Date.now();
-    const thread: ThreadSummary = {
-      id,
-      title: "New chat",
-      preview: "",
-      created: at,
-      updated: at,
-      agent: { id: agent.id, slug: agent.slug, name: agent.name },
-      archived: false,
-    };
+    const thread = newThread(id, agent, Date.now());
     return updatedThread(state, thread, { thread });
   });
 
@@ -168,10 +156,7 @@ const autoTitle = (
     if (thread === undefined) return yield* Effect.fail({ reason: "That chat is gone." });
     if (thread.title !== payload.from)
       return Server.commit({ state, events: [], result: { thread } });
-    const title = payload.title.replace(/\s+/g, " ").trim().slice(0, 120);
-    if (title === "") return yield* Effect.fail({ reason: "The name came back empty." });
-    const updated: ThreadSummary = { ...thread, title, updated: Date.now() };
-    return updatedThread(state, updated, { thread: updated });
+    return yield* rename(state, payload);
   });
 
 const archive = (state: ServerState, payload: { readonly threadId: string }) =>
@@ -207,11 +192,7 @@ const touch = (
       preview,
       updated: Date.now(),
     };
-    return Server.commit({
-      state: { ...state, chat: withThread(state.chat, updated) },
-      events: [ChatEvent.cases.Thread.make({ thread: updated })],
-      result: undefined,
-    });
+    return updatedThread(state, updated, undefined);
   });
 
 const takeLegacy = (state: ServerState, payload: { readonly threadId: string }) =>

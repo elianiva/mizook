@@ -35,6 +35,9 @@ export const sendRefusal = (
   return undefined;
 };
 
+/** Every frame but an approval, which the agent object answers, since it audits them. */
+type ThreadFrame = Exclude<ClientFrame, { _tag: "Approve" }>;
+
 /**
  * One web thread's socket protocol, on the agent that answers in it. A send is
  * saved and acknowledged before its turn starts, so the browser never waits on
@@ -44,7 +47,7 @@ export class WebThread extends Context.Service<
   WebThread,
   {
     open(socket: WebSocket, place: string): Effect.Effect<void>;
-    receive(socket: WebSocket, place: string, frame: ClientFrame): Effect.Effect<void>;
+    receive(socket: WebSocket, place: string, frame: ThreadFrame): Effect.Effect<void>;
   }
 >()("mizook/WebThread") {
   static readonly layer = Layer.effect(
@@ -172,7 +175,7 @@ export class WebThread extends Context.Service<
           );
         });
 
-      const receive = (socket: WebSocket, place: string, frame: ClientFrame) =>
+      const receive = (socket: WebSocket, place: string, frame: ThreadFrame) =>
         Effect.gen(function* () {
           switch (frame._tag) {
             case "Send":
@@ -191,9 +194,6 @@ export class WebThread extends Context.Service<
                 ServerFrame.cases.Older.make({ messages: page.messages, hasOlder: page.hasOlder }),
               );
             }
-            case "Approve":
-              // The agent object answers approvals, since it audits them.
-              return;
           }
         }).pipe(
           Effect.catchCause((cause) =>
