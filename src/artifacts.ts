@@ -2,14 +2,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { Blobs } from "./blobs.ts";
 import { Settings } from "./config.ts";
 import { checkContent } from "./artifact-render.ts";
-import {
-  DATA_KEY,
-  dataKey,
-  dataPrefix,
-  doNameOf,
-  MAX_KEYS,
-  MAX_VALUE_BYTES,
-} from "./artifact-data.ts";
+import { DATA_KEY, dataKey, dataPrefix, MAX_KEYS, MAX_VALUE_BYTES } from "./artifact-data.ts";
 import { StateError, ToolError, type BlobError } from "./errors.ts";
 import { unguessableToken } from "./hooks.ts";
 import { Sql } from "./sql.ts";
@@ -63,7 +56,6 @@ export class Artifacts extends Context.Service<
       name: string,
       body: Uint8Array,
       contentType: string,
-      options?: { readonly expiresInHours?: number },
     ): Effect.Effect<Artifact, ToolError | StateError | BlobError>;
     readonly list: Effect.Effect<ReadonlyArray<Artifact>, StateError>;
     source(
@@ -76,7 +68,7 @@ export class Artifacts extends Context.Service<
       name: string,
       visibility: Visibility,
     ): Effect.Effect<Artifact, ToolError | StateError | BlobError>;
-    remove(channel: string, name: string): Effect.Effect<boolean, StateError | BlobError>;
+    remove(name: string): Effect.Effect<boolean, StateError | BlobError>;
     history(
       channel: string,
       name: string,
@@ -162,7 +154,7 @@ export class Artifacts extends Context.Service<
         name: string,
         body: Uint8Array,
         contentType: string,
-        options: { readonly expiresInHours?: number } | undefined,
+        options?: { readonly expiresInHours?: number },
       ) =>
         Effect.gen(function* () {
           if (body.length > MAX_ARTIFACT_BYTES) {
@@ -180,7 +172,6 @@ export class Artifacts extends Context.Service<
             contentType,
             meta: {
               name,
-              do: doNameOf(channel),
               visibility: current?.visibility ?? "public",
               ...(options?.expiresInHours
                 ? { expires: String(Date.now() + options.expiresInHours * HOUR_MS) }
@@ -221,13 +212,13 @@ export class Artifacts extends Context.Service<
               options,
             );
           }),
-        publishBytes: (channel, name, body, contentType, options) =>
+        publishBytes: (channel, name, body, contentType) =>
           Effect.gen(function* () {
             yield* validName(name);
             if (!["image/png", "image/jpeg", "image/webp"].includes(contentType)) {
               return yield* new ToolError({ reason: `unsupported binary type ${contentType}` });
             }
-            return yield* storeVersion(channel, name, body, contentType, options);
+            return yield* storeVersion(channel, name, body, contentType);
           }),
         list: all,
         source: (name) =>
@@ -258,7 +249,7 @@ export class Artifacts extends Context.Service<
             );
             return saved!;
           }),
-        remove: (_channel, name) =>
+        remove: (name) =>
           Effect.gen(function* () {
             const [found] = yield* query(
               "delete artifact",

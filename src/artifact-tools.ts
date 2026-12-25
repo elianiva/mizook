@@ -162,7 +162,7 @@ export const artifactTools = [
     args: ArtifactDeleteArgs,
     run: (a) =>
       Effect.gen(function* () {
-        return (yield* (yield* Artifacts).remove(yield* channel, a.name))
+        return (yield* (yield* Artifacts).remove(a.name))
           ? `Took down ${a.name}.`
           : `No artifact ${a.name}.`;
       }),

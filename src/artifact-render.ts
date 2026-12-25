@@ -153,13 +153,7 @@ const meta = (title: string, description: string): string =>
 <meta name="twitter:card" content="summary">
 <meta name="theme-color" content="#c2255c">`;
 
-const shell = (o: {
-  title: string;
-  description: string;
-  body: string;
-  head?: string;
-  wide?: boolean;
-}): string =>
+const shell = (o: { title: string; description: string; body: string; wide?: boolean }): string =>
   `<!doctype html>
 <html lang="en">
 <head>
@@ -168,7 +162,6 @@ const shell = (o: {
 ${meta(o.title, o.description)}
 ${FONT_LINK}
 <style>${BASE_CSS}${TEMPLATE_CSS}</style>
-${o.head ?? ""}
 </head>
 <body>
 <main class="page${o.wide ? " wide" : ""}">

@@ -21,8 +21,7 @@ const EXPORT_LINK_LIFETIME_MS = HOUR_MS;
 /** Memory rows read at once while writing an archive. */
 const MEMORY_PAGE = 200;
 
-const SettingsFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
-const DataFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+const StringsFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const ArtifactsFile = Schema.fromJsonString(
   Schema.Array(
     Schema.Struct({
@@ -118,7 +117,7 @@ export class Backup extends Context.Service<
         files["policies.json"] = yield* Schema.encodeEffect(PoliciesFile)(
           (yield* policies.list).map(({ match, decision }) => ({ match, decision })),
         ).pipe(Effect.orDie);
-        files["settings.json"] = yield* Schema.encodeEffect(SettingsFile)(
+        files["settings.json"] = yield* Schema.encodeEffect(StringsFile)(
           yield* state.settings,
         ).pipe(Effect.orDie);
         const published = yield* artifacts.contents;
@@ -132,7 +131,7 @@ export class Backup extends Context.Service<
         for (const { artifact, body, data } of published) {
           files[`artifacts/${artifact.name}`] = body;
           if (Object.keys(data).length > 0) {
-            files[`artifacts-data/${artifact.name}.json`] = yield* Schema.encodeEffect(DataFile)(
+            files[`artifacts-data/${artifact.name}.json`] = yield* Schema.encodeEffect(StringsFile)(
               data,
             ).pipe(Effect.orDie);
           }
@@ -254,7 +253,7 @@ export class Backup extends Context.Service<
             yield* store.restore(yield* fromFiles(memory));
             const settings = text("settings.json");
             if (settings) {
-              const own = yield* Schema.decodeEffect(SettingsFile)(settings).pipe(Effect.orDie);
+              const own = yield* Schema.decodeEffect(StringsFile)(settings).pipe(Effect.orDie);
               for (const [key, value] of Object.entries(own))
                 yield* state.setMeta(`setting:${key}`, value);
             }
@@ -292,7 +291,7 @@ export class Backup extends Context.Service<
                   yield* artifacts.setVisibility(name, visibility);
                   const saved = text(`artifacts-data/${name}.json`);
                   if (saved) {
-                    const data = yield* Schema.decodeEffect(DataFile)(saved).pipe(Effect.orDie);
+                    const data = yield* Schema.decodeEffect(StringsFile)(saved).pipe(Effect.orDie);
                     for (const [key, json] of Object.entries(data)) {
                       yield* artifacts.data.set(name, key, json);
                     }

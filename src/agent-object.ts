@@ -361,7 +361,7 @@ export class AgentObject extends DurableObject<Env> {
     return this.runtime.runPromise(
       Artifacts.use((artifacts) =>
         action === "delete"
-          ? artifacts.remove(this.doName, name)
+          ? artifacts.remove(name)
           : Effect.as(
               artifacts.setVisibility(name, action === "private" ? "private" : "public"),
               true,

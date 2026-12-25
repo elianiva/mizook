@@ -167,11 +167,11 @@ property(
         const made = yield* artifacts.publish("c", name, content, "text/plain");
         yield* artifacts.data.set(name, key, JSON.stringify(content));
         expect(yield* artifacts.data.get(name, key)).toBe(JSON.stringify(content));
-        expect(yield* artifacts.remove("c", name)).toBe(true);
+        expect(yield* artifacts.remove(name)).toBe(true);
         expect(yield* blobs.get(`a/${made.token}`)).toBeUndefined();
         expect(yield* blobs.list(`d/${made.token}/`)).toEqual([]);
         expect(yield* artifacts.list).toEqual([]);
-        expect(yield* artifacts.remove("c", name)).toBe(false);
+        expect(yield* artifacts.remove(name)).toBe(false);
       }),
     ),
   { runs: 40 },
