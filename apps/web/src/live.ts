@@ -126,10 +126,8 @@ export const liveThread = (threadId: string, agent: string): Stream.Stream<LiveE
  * Sends a frame on the thread's socket. A closed socket drops it: sends wait
  * in the thread's outbox and go again once the agent's snapshot arrives.
  */
-export const sendFrame = (threadId: string, frame: ClientFrame): Effect.Effect<boolean> =>
+export const sendFrame = (threadId: string, frame: ClientFrame): Effect.Effect<void> =>
   Effect.sync(() => {
     const socket = open.get(threadId);
-    if (socket === undefined || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(encodeFrame(frame));
-    return true;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(encodeFrame(frame));
   });
