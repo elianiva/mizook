@@ -109,7 +109,7 @@ const skillCatalogue = (
   if (skills.length === 0) return "";
   const shown = skills.slice(0, MAX_SKILLS_LISTED);
   return [
-    "Skills you can read with skill_manage:",
+    "Skills you can read with tools.skills.manage:",
     ...shown.map((skill) => `- ${skill.label}: ${skill.description}`),
     ...(skills.length > shown.length ? [`... and ${skills.length - shown.length} more`] : []),
   ].join("\n");
