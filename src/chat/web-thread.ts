@@ -58,15 +58,6 @@ export class WebThread extends Context.Service<
       const agent = yield* Agent;
       const agents = yield* Agents;
 
-      const approvalsOf = (place: string) =>
-        approvals
-          .unposted(place)
-          .pipe(
-            Effect.map((pending) =>
-              pending.map(({ id, summary, match, created }) => ({ id, summary, match, created })),
-            ),
-          );
-
       /** A thread from before agents kept their transcripts takes it from the source, once. */
       const adoptLegacy = (place: string) =>
         Effect.gen(function* () {
@@ -88,7 +79,7 @@ export class WebThread extends Context.Service<
             return ServerFrame.cases.Snapshot.make({
               messages: page.messages,
               hasOlder: page.hasOlder,
-              approvals: yield* approvalsOf(place),
+              approvals: yield* approvals.shown(place),
               ...(turn !== undefined && { turn }),
             });
           }),

@@ -18,7 +18,7 @@ import { chunk } from "./chunk.ts";
 import { Settings } from "./config.ts";
 import { TelegramError, type StateError } from "./errors.ts";
 import { Outbox } from "./outbox.ts";
-import { Approvals, type Approval } from "./approvals.ts";
+import { Approvals } from "./approvals.ts";
 import { MEDIA_LABEL, Media } from "./media.ts";
 import { Policies } from "./policies.ts";
 import { Executor } from "./executor.ts";
@@ -148,13 +148,6 @@ export class Bot extends Context.Service<
           catch: (cause) => new TelegramError({ operation: "post", cause }),
         });
 
-      const sourceApproval = ({ id, summary, match, created }: Approval) => ({
-        id,
-        summary,
-        match,
-        created,
-      });
-
       // An attachment is a note in the turn's text, so the agent sees what it
       // is and can open the stored file again later. Images are described and
       // audio is transcribed when Workers AI is available.
@@ -258,12 +251,9 @@ export class Bot extends Context.Service<
       const buttonIdNamingThisAgent = (verb: string, id: number) => `${verb}:${self.id}:${id}`;
       const postApprovalCards = (threadId: string) =>
         Effect.gen(function* () {
-          const pending = yield* approvals.unposted(threadId);
-          if (isWebPlace(threadId)) {
-            yield* webLive.approvals(threadId, pending.map(sourceApproval));
-            return;
-          }
-          for (const a of pending) {
+          if (isWebPlace(threadId))
+            return yield* webLive.approvals(threadId, yield* approvals.shown(threadId));
+          for (const a of yield* approvals.unposted(threadId)) {
             yield* Effect.tryPromise({
               try: async () => {
                 await connectAdapters();

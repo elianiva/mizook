@@ -1,3 +1,4 @@
+import type { Approval as ShownApproval } from "@mizook/chat-sync";
 import { Context, Effect, Layer, Schema } from "effect";
 import type { StateError } from "./errors.ts";
 import { Sql } from "./sql.ts";
@@ -45,6 +46,8 @@ export class Approvals extends Context.Service<
       action?: string,
     ): Effect.Effect<Approval, StateError>;
     unposted(place: string): Effect.Effect<ReadonlyArray<Approval>, StateError>;
+    /** The unposted approvals as a browser gets them: never their execution or action. */
+    shown(place: string): Effect.Effect<ReadonlyArray<ShownApproval>, StateError>;
     markPosted(id: number): Effect.Effect<void, StateError>;
     take(id: number): Effect.Effect<Approval | undefined, StateError>;
   }
@@ -63,6 +66,16 @@ export class Approvals extends Context.Service<
       const selectRows = sql.rows(Row);
       const query = (operation: string, text: string, ...params: unknown[]) =>
         selectRows(operation, text, ...params).pipe(Effect.map((found) => found.map(toApproval)));
+      const unposted = (place: string) =>
+        Effect.suspend(() =>
+          query(
+            "unposted approvals",
+            `SELECT id, execution_id, summary, match, created, place, action FROM app_approvals
+               WHERE posted = 0 AND place = ? AND created > ? ORDER BY id`,
+            place,
+            Date.now() - APPROVAL_TTL_MS,
+          ),
+        );
       return Approvals.of({
         add: (executionId, summary, match, place, action) =>
           query(
@@ -77,15 +90,10 @@ export class Approvals extends Context.Service<
             place,
             action ?? "",
           ).pipe(Effect.map((rows) => rows[0]!)),
-        unposted: (place) =>
-          Effect.suspend(() =>
-            query(
-              "unposted approvals",
-              `SELECT id, execution_id, summary, match, created, place, action FROM app_approvals
-                 WHERE posted = 0 AND place = ? AND created > ? ORDER BY id`,
-              place,
-              Date.now() - APPROVAL_TTL_MS,
-            ),
+        unposted,
+        shown: (place) =>
+          Effect.map(unposted(place), (pending) =>
+            pending.map(({ id, summary, match, created }) => ({ id, summary, match, created })),
           ),
         markPosted: (id) =>
           sql

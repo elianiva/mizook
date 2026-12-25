@@ -452,11 +452,7 @@ export class AgentObject extends DurableObject<Env> {
       await this.runtime.runPromise(
         Effect.gen(function* () {
           const live = yield* WebLive;
-          const pending = yield* (yield* Approvals).unposted(place);
-          yield* live.approvals(
-            place,
-            pending.map(({ id, summary, match, created }) => ({ id, summary, match, created })),
-          );
+          yield* live.approvals(place, yield* (yield* Approvals).shown(place));
           if (!ok)
             yield* live.send(
               socket,
