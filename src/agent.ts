@@ -17,7 +17,7 @@ import { Durable } from "./durable.ts";
 import { DurableError, type StateError } from "./errors.ts";
 import { formatDate } from "./format.ts";
 import { Handlers } from "./handlers.ts";
-import { GlobalSkills, ProfileStore, type Profile } from "./host.ts";
+import { EMPTY_PROFILE, GlobalSkills, ProfileStore, type Profile } from "./host.ts";
 import { Intents, type Intent } from "./intents.ts";
 import { replyText } from "./reply-text.ts";
 import { Models } from "./models.ts";
@@ -173,7 +173,15 @@ export class Agent extends Context.Service<
         return conversation;
       });
 
-      const globalSkillsOrNone = globalSkills.index.pipe(Effect.orElseSucceed(() => []));
+      // With the Hub away, a turn goes on without the shared skills and the profile.
+      const globalSkillsOrNone = globalSkills.index.pipe(
+        Effect.tapError((error) => Effect.logWarning("reading the global skills failed", error)),
+        Effect.orElseSucceed(() => []),
+      );
+      const profileOrEmpty = profileStore.profile.pipe(
+        Effect.tapError((error) => Effect.logWarning("reading the profile failed", error)),
+        Effect.orElseSucceed(() => EMPTY_PROFILE),
+      );
 
       const nowDate = Effect.map(DateTime.now, (n) => new Date(DateTime.toEpochMillis(n)));
       const now = Effect.map(nowDate, (date) => formatDate(date, settings.timezone));
@@ -320,7 +328,7 @@ export class Agent extends Context.Service<
         const isolated = isWebThread(incoming.chatId);
         // What changes each turn goes last, so the provider caches the stable prefix.
         const turnContext = [
-          profileText(yield* profileStore.profile),
+          profileText(yield* profileOrEmpty),
           skillCatalogue(yield* skills.index, yield* globalSkillsOrNone),
           isolated ? WEB_THREAD_NOTE : "",
           intentText(woke),
@@ -481,7 +489,7 @@ export class Agent extends Context.Service<
 
       const ask = Effect.fn("Agent.ask")(function* (question: string) {
         const view = yield* memory.renderView;
-        const turnContext = [`Now: ${yield* now}`, profileText(yield* profileStore.profile)]
+        const turnContext = [`Now: ${yield* now}`, profileText(yield* profileOrEmpty)]
           .filter((part) => part !== "")
           .join("\n\n");
         const messages: Message[] = [

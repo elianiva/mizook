@@ -9,7 +9,6 @@ import type { Env } from "./env.ts";
 import { fromRefusable, StateError, ToolError } from "./errors.ts";
 import {
   checkProfile,
-  EMPTY_PROFILE,
   shortPlace,
   type AgentInfo,
   type AutomationsClient,
@@ -205,9 +204,10 @@ export class AgentObject extends DurableObject<Env> {
         }),
       },
       profile: {
-        profile: Effect.tryPromise({ try: () => hub().profile(), catch: () => undefined }).pipe(
-          Effect.orElseSucceed(() => EMPTY_PROFILE),
-        ),
+        profile: Effect.tryPromise({
+          try: () => hub().profile(),
+          catch: (cause) => new StateError({ operation: "profile", cause }),
+        }),
         updateProfile: (about, rules) =>
           checkProfile(about, rules).pipe(
             Effect.flatMap((change) =>

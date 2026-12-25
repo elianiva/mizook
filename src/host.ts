@@ -114,7 +114,7 @@ export class Agents extends Context.Service<
 export class ProfileStore extends Context.Service<
   ProfileStore,
   {
-    readonly profile: Effect.Effect<Profile>;
+    readonly profile: Effect.Effect<Profile, StateError>;
     /** Saves the profile through `checkProfile`; an undefined part keeps what it has. */
     updateProfile(
       about: string | undefined,

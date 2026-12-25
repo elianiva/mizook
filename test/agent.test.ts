@@ -10,6 +10,7 @@ import { WebLive } from "../src/chat/web-live.ts";
 import { Settings } from "../src/config.ts";
 import { Durable } from "../src/durable.ts";
 import { Handlers } from "../src/handlers.ts";
+import { StateError } from "../src/errors.ts";
 import { GlobalSkills, ProfileStore } from "../src/host.ts";
 import { Intents } from "../src/intents.ts";
 import { Models } from "../src/models.ts";
@@ -90,4 +91,11 @@ test("the skill index names the tool as a program calls it", async () => {
   const named = /Skills you can read with tools\.([\w.]+):/.exec(prompt)?.[1];
   expect(toolPaths).toContain(named);
   expect(prompt).toContain("- weekly (global): The weekly report.");
+});
+
+test("a turn goes on without the shared skills and the profile when the Hub is away, and logs why", async () => {
+  const away = Effect.fail(new StateError({ operation: "hub", cause: "away" }));
+  const { prompt, logged } = await startTurn({ index: away }, fakeProfileStore({ profile: away }));
+  expect(prompt).toMatch(/^Now: .*\n\nhi$/);
+  expect(logged.filter((line) => line.includes("hub failed: away"))).toHaveLength(2);
 });
