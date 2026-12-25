@@ -633,7 +633,17 @@ const step = (model: Model, message: Message): UpdateReturn =>
         }),
       }),
     SucceededPublish: ({ url }) =>
-      loadRoute(modifyFields(model, { notice: () => Option.some(`Published: ${url}`) })),
+      loadRoute(
+        modifyFields(model, {
+          notice: () =>
+            Option.some(
+              Option.match(url, {
+                onNone: () => "Published. The list below has its link.",
+                onSome: (link) => `Published: ${link}`,
+              }),
+            ),
+        }),
+      ),
     FailedPublish: ({ reason, name, kind, content }) =>
       loadRoute(
         modifyFields(model, {

@@ -267,16 +267,13 @@ export const postAction = (
     channel,
   ).pipe(Effect.asVoid);
 
-const publicLinkOf = (reply: unknown): string =>
-  Option.match(Schema.decodeUnknownOption(PublishedReply)(reply), {
-    onNone: () => "",
-    onSome: (published) => published.url,
-  });
+const publicLinkOf = (reply: unknown): Option.Option<string> =>
+  Option.map(Schema.decodeUnknownOption(PublishedReply)(reply), (published) => published.url);
 
 export const postNewArtifact = (
   channel: string,
   draft: NewArtifact,
-): Effect.Effect<string, string> =>
+): Effect.Effect<Option.Option<string>, string> =>
   postSameOrigin(paths.newArtifact, channel, draft).pipe(Effect.map(publicLinkOf));
 
 export const postArtifact = (

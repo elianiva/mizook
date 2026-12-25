@@ -72,7 +72,7 @@ export const Message = defineMessageUnion({
   ClickedArtifact: { name: Schema.String, action: ArtifactAction },
   UpdatedComposer: { field: Schema.Literals(["name", "kind", "content"]), value: Schema.String },
   ClickedPublish: {},
-  SucceededPublish: { url: Schema.String },
+  SucceededPublish: { url: Schema.Option(Schema.String) },
   FailedPublish: { reason: Schema.String, ...NewArtifact.fields },
   FailedSetting: { reason: Schema.String, key: SettingKey, value: Schema.String },
   GotAuditMessage: { message: auditQuery.Message },
