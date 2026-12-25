@@ -5,7 +5,7 @@ import { Cloudflare } from "@yielded/sync-platform-cloudflare";
 import type { Env } from "./env.ts";
 import { artifactHeaders, kindOf, renderArtifact } from "./artifact-render.ts";
 import { DATA_KEY, dataKey, dataPrefix, MAX_KEYS } from "./artifact-data.ts";
-import { hookTokenValid } from "./hooks.ts";
+import { hookTokenValid, secretsEqual } from "./hooks.ts";
 import { routeOf } from "./route.ts";
 import { agentObject, automationsObject, hubObject } from "./objects.ts";
 import { handleAdmin } from "./admin/handler.ts";
@@ -16,14 +16,6 @@ export { AgentObject } from "./agent-object.ts";
 export { Hub } from "./hub.ts";
 export { AutomationsObject } from "./automations-object.ts";
 export { WebChatObject } from "./web-chat-object.ts";
-
-const secretsEqualInConstantTime = async (a: string, b: string): Promise<boolean> => {
-  const encoder = new TextEncoder();
-  const [x, y] = await Promise.all(
-    [a, b].map((s) => crypto.subtle.digest("SHA-256", encoder.encode(s))),
-  );
-  return crypto.subtle.timingSafeEqual(x!, y!);
-};
 
 const PUBLISHED_ARTIFACT_PATH = /^\/a\/([\w-]{16,64})(?:\/.*)?$/;
 const ARTIFACT_DATA_PATH = /^\/d\/([\w-]{16,64})(?:\/([^/]*))?$/;
@@ -148,7 +140,9 @@ export default {
 
     if (pathname === "/telegram/webhook" && request.method === "POST") {
       const secretSentByTelegram = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
-      if (!(await secretsEqualInConstantTime(secretSentByTelegram, env.MIZOOK_WEBHOOK_SECRET))) {
+      if (
+        !(await Effect.runPromise(secretsEqual(secretSentByTelegram, env.MIZOOK_WEBHOOK_SECRET)))
+      ) {
         return new Response("Unauthorized", { status: 401 });
       }
       const body = await request.text();

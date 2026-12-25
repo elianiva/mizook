@@ -11,6 +11,7 @@ import {
   MAX_VALUE_BYTES,
 } from "./artifact-data.ts";
 import { StateError, ToolError, type BlobError } from "./errors.ts";
+import { unguessableToken } from "./hooks.ts";
 import { Sql } from "./sql.ts";
 
 export const MAX_ARTIFACT_BYTES = 5_000_000;
@@ -39,21 +40,12 @@ export interface Artifact {
   readonly url: string;
 }
 
-const TOKEN_RANDOM_BYTES = 18;
 const HOUR_MS = 3_600_000;
 
 const latestPublicCopyKey = (token: string) => `a/${token}`;
 const versionHistoryPrefix = (channel: string, name: string) => `artifacts/${channel}/${name}/`;
 const versionCopyKey = (channel: string, name: string, version: number) =>
   `${versionHistoryPrefix(channel, name)}${version}`;
-
-const unguessableToken = () => {
-  const bytes = crypto.getRandomValues(new Uint8Array(TOKEN_RANDOM_BYTES));
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-};
 
 export class Artifacts extends Context.Service<
   Artifacts,

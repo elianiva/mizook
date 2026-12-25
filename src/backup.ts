@@ -4,6 +4,7 @@ import { Artifacts } from "./artifacts.ts";
 import { Blobs } from "./blobs.ts";
 import { Settings } from "./config.ts";
 import type { BlobError, StateError, ToolError } from "./errors.ts";
+import { unguessableToken } from "./hooks.ts";
 import { Intents } from "./intents.ts";
 import { Policies } from "./policies.ts";
 import { Skills } from "./skills.ts";
@@ -65,14 +66,6 @@ const PoliciesFile = Schema.fromJsonString(
     }),
   ),
 );
-
-const token = () => {
-  const bytes = crypto.getRandomValues(new Uint8Array(18));
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-};
 
 export class Backup extends Context.Service<
   Backup,
@@ -200,7 +193,7 @@ export class Backup extends Context.Service<
       });
 
       const exportLink = Effect.gen(function* () {
-        const key = token();
+        const key = unguessableToken();
         yield* blobs.putStream(`x/${key}`, archive, {
           contentType: "application/x-tar",
           meta: {
