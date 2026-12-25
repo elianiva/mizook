@@ -12,8 +12,6 @@ import { Intents } from "../intents.ts";
 import { Policies } from "../policies.ts";
 import { pinnedRefusal, Skills } from "../skills.ts";
 
-export type { EditOutcome };
-
 const refused = (error: string): EditOutcome => ({ ok: false, error });
 
 const said = (text: string): EditOutcome => ({ ok: true, said: text });

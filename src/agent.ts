@@ -17,7 +17,7 @@ import { Durable } from "./durable.ts";
 import { DurableError, type StateError } from "./errors.ts";
 import { formatDate } from "./format.ts";
 import { Handlers } from "./handlers.ts";
-import { EMPTY_PROFILE, GlobalSkills, ProfileStore, type Profile } from "./host.ts";
+import { EMPTY_PROFILE, GlobalSkills, isWebPlace, ProfileStore, type Profile } from "./host.ts";
 import { Intents, type Intent } from "./intents.ts";
 import { replyText } from "./reply-text.ts";
 import { Models } from "./models.ts";
@@ -53,9 +53,6 @@ const profileText = (profile: Profile): string =>
 
 const taggedWithPlace = (incoming: Incoming): string =>
   incoming.where === undefined ? incoming.text : `[in ${incoming.where}] ${incoming.text}`;
-
-/** A web thread is its own conversation: its turn sees that thread, and memory only when searched. */
-const isWebThread = (place: string): boolean => place.startsWith("web:");
 
 const THREAD_BYTES = 32_000;
 
@@ -258,7 +255,7 @@ export class Agent extends Context.Service<
         entries: readonly EntryRecord[],
       ) {
         const said = (text: string) =>
-          isWebThread(place)
+          isWebPlace(place)
             ? state.say(place, "agent", text).pipe(Effect.andThen(memory.append("agent", text)))
             : memory.append("agent", text);
         for (const entry of entries) {
@@ -303,8 +300,7 @@ export class Agent extends Context.Service<
         if (running) {
           const conversation = yield* conversationOf(running);
           yield* memory.append("user", said);
-          if (isWebThread(incoming.chatId))
-            yield* state.say(incoming.chatId, "user", incoming.text);
+          if (isWebPlace(incoming.chatId)) yield* state.say(incoming.chatId, "user", incoming.text);
           const submission = yield* call("submit", () =>
             conversation.submit(
               {
@@ -325,7 +321,8 @@ export class Agent extends Context.Service<
 
         const matchesIntents = (incoming.source ?? "user") === "user";
         const woke = matchesIntents ? yield* intents.match(incoming.text, yield* nowDate) : [];
-        const isolated = isWebThread(incoming.chatId);
+        // A web thread's turn sees only that thread, and memory only when it searches.
+        const isolated = isWebPlace(incoming.chatId);
         // What changes each turn goes last, so the provider caches the stable prefix.
         const turnContext = [
           profileText(yield* profileOrEmpty),
@@ -402,7 +399,7 @@ export class Agent extends Context.Service<
         }
 
         const turnId = String(first.conversationId);
-        const live = isWebThread(chatId)
+        const live = isWebPlace(chatId)
           ? yield* streamToWeb(chatId, conversation, turnId)
           : undefined;
 

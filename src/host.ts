@@ -143,6 +143,12 @@ export class AutomationsClient extends Context.Service<
   }
 >()("mizook/AutomationsClient") {}
 
+/** An agent's slug from how a person or a model writes it, such as "/Grok". */
+export const agentSlug = (text: string): string => text.trim().replace(/^\//, "").toLowerCase();
+
+/** Whether a place is a web thread rather than a Telegram chat. */
+export const isWebPlace = (place: string): boolean => place.startsWith("web:");
+
 export const shortPlace = (place: string): string => {
   const [, chat, topic] = /^telegram:(-?\d+)(?::(\d+))?$/.exec(place) ?? [];
   if (chat === undefined) return place;

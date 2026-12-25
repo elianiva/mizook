@@ -2,9 +2,9 @@ import { DurableObject } from "cloudflare:workers";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { ConfigProvider, Effect, Layer, ManagedRuntime } from "effect";
+import { Effect, Layer, ManagedRuntime } from "effect";
 import { Automations, type Automation } from "./automations.ts";
-import { Settings } from "./config.ts";
+import { settingsFrom } from "./config.ts";
 import type { Env } from "./env.ts";
 import { ActionError } from "./errors.ts";
 import { hookToken } from "./hooks.ts";
@@ -13,7 +13,7 @@ import { Runner, Targets } from "./runner.ts";
 import { Runs, type Run } from "./runs.ts";
 import type { Action, Spec } from "./schedule.ts";
 import { Web } from "./search.ts";
-import { Sql, type SqlDriver } from "./sql.ts";
+import { Sql, sqlStorageDriver } from "./sql.ts";
 
 export type AutomationChange = { ok: true; automation: Automation } | { ok: false; error: string };
 
@@ -22,10 +22,6 @@ export class AutomationsObject extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const sql: SqlDriver = {
-      all: <T>(query: string, ...params: unknown[]) =>
-        ctx.storage.sql.exec(query, ...(params as never[])).toArray() as T[],
-    };
     const moveAlarmEarlierTo = async (at: number) => {
       const current = await ctx.storage.getAlarm();
       if (current === null || at < current) await ctx.storage.setAlarm(at);
@@ -78,19 +74,17 @@ export class AutomationsObject extends DurableObject<Env> {
           ),
         ),
     });
-    const vars = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ""));
-    const settings = Settings.layer.pipe(
-      Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(vars))),
-    );
     this.runtime = ManagedRuntime.make(
       Runner.layer.pipe(
         Layer.provideMerge(
           Layer.merge(Automations.layer(moveAlarmEarlierTo), Runs.layer).pipe(
-            Layer.provide(Sql.layer(sql)),
+            Layer.provide(Sql.layer(sqlStorageDriver(ctx.storage.sql))),
           ),
         ),
         Layer.provide(Layer.succeed(Targets, targets)),
-        Layer.provide(Web.layer.pipe(Layer.provide(Layer.merge(settings, FetchHttpClient.layer)))),
+        Layer.provide(
+          Web.layer.pipe(Layer.provide(Layer.merge(settingsFrom(env), FetchHttpClient.layer))),
+        ),
       ),
     );
   }

@@ -6,6 +6,12 @@ export interface SqlDriver {
   all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[] | Promise<T[]>;
 }
 
+/** A Durable Object's own SQL, for an object that runs no pi-durable transactions beside it. */
+export const sqlStorageDriver = (sql: SqlStorage): SqlDriver => ({
+  all: <T>(query: string, ...params: unknown[]) =>
+    sql.exec(query, ...(params as never[])).toArray() as T[],
+});
+
 /**
  * One schema change. A step that a database may already have, because it ran before migrations
  * were recorded, names the error that means so, and that error counts as applied.

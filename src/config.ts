@@ -1,7 +1,4 @@
-import { Config, Context, Effect, Layer, Redacted } from "effect";
-
-const withDefault = <A>(config: Config.Config<A>, value: A) =>
-  config.pipe(Config.withDefault(value));
+import { Config, ConfigProvider, Context, Effect, Layer, Redacted } from "effect";
 
 const NOBODY_ALLOWED = "";
 const NO_DAILY_BUDGET_LIMIT = 0;
@@ -10,20 +7,20 @@ export const AppConfig = Config.all({
   botToken: Config.Redacted("BOT_TOKEN"),
   webhookSecret: Config.Redacted("MIZOOK_WEBHOOK_SECRET"),
   apiKey: Config.Redacted("OPENCODE_API_KEY"),
-  allowedUserIds: withDefault(Config.String("TELEGRAM_ALLOWED_USER_IDS"), NOBODY_ALLOWED),
-  botUsername: withDefault(Config.String("BOT_USERNAME"), "mizook"),
-  agentName: withDefault(Config.String("AGENT_NAME"), "Mizook"),
-  instructions: withDefault(Config.String("INSTRUCTIONS"), ""),
-  model: withDefault(Config.String("MODEL"), "deepseek-v4.1-flash"),
-  summaryModel: withDefault(Config.String("SUMMARY_MODEL"), "deepseek-v4.1-flash"),
-  timezone: withDefault(Config.String("TIMEZONE"), "Asia/Jakarta"),
-  publicUrl: withDefault(Config.String("PUBLIC_URL"), ""),
-  budgetDaily: withDefault(Config.Number("BUDGET_DAILY"), NO_DAILY_BUDGET_LIMIT),
-  executorUrl: withDefault(Config.String("EXECUTOR_URL"), ""),
-  executorToken: withDefault(Config.Redacted("EXECUTOR_TOKEN"), Redacted.make("")),
-  searchProviders: withDefault(Config.String("SEARCH_PROVIDERS"), "parallel,exa"),
-  parallelKey: withDefault(Config.Redacted("PARALLEL_API_KEY"), Redacted.make("")),
-  exaKey: withDefault(Config.Redacted("EXA_API_KEY"), Redacted.make("")),
+  allowedUserIds: Config.withDefault(Config.String("TELEGRAM_ALLOWED_USER_IDS"), NOBODY_ALLOWED),
+  botUsername: Config.withDefault(Config.String("BOT_USERNAME"), "mizook"),
+  agentName: Config.withDefault(Config.String("AGENT_NAME"), "Mizook"),
+  instructions: Config.withDefault(Config.String("INSTRUCTIONS"), ""),
+  model: Config.withDefault(Config.String("MODEL"), "deepseek-v4.1-flash"),
+  summaryModel: Config.withDefault(Config.String("SUMMARY_MODEL"), "deepseek-v4.1-flash"),
+  timezone: Config.withDefault(Config.String("TIMEZONE"), "Asia/Jakarta"),
+  publicUrl: Config.withDefault(Config.String("PUBLIC_URL"), ""),
+  budgetDaily: Config.withDefault(Config.Number("BUDGET_DAILY"), NO_DAILY_BUDGET_LIMIT),
+  executorUrl: Config.withDefault(Config.String("EXECUTOR_URL"), ""),
+  executorToken: Config.withDefault(Config.Redacted("EXECUTOR_TOKEN"), Redacted.make("")),
+  searchProviders: Config.withDefault(Config.String("SEARCH_PROVIDERS"), "parallel,exa"),
+  parallelKey: Config.withDefault(Config.Redacted("PARALLEL_API_KEY"), Redacted.make("")),
+  exaKey: Config.withDefault(Config.Redacted("EXA_API_KEY"), Redacted.make("")),
 });
 
 export class Settings extends Context.Service<
@@ -51,21 +48,25 @@ export class Settings extends Context.Service<
     Settings,
     Effect.gen(function* () {
       const config = yield* AppConfig;
-      const allowedUserIds = new Set(
-        config.allowedUserIds
-          .split(/[\s,]+/)
-          .map((id) => id.trim())
-          .filter(Boolean),
-      );
+      const allowedUserIds = new Set(config.allowedUserIds.split(/[\s,]+/).filter(Boolean));
       return Settings.of({
         ...config,
         allowedUserIds,
-        searchProviders: config.searchProviders
-          .split(/[\s,]+/)
-          .map((name) => name.trim())
-          .filter(Boolean),
+        searchProviders: config.searchProviders.split(/[\s,]+/).filter(Boolean),
         searchKeys: { parallel: config.parallelKey, exa: config.exaKey },
       });
     }),
   );
 }
+
+/** The settings of an install. Alchemy passes an unset variable as "", which counts as unset. */
+export const settingsFrom = (env: object) =>
+  Settings.layer.pipe(
+    Layer.provide(
+      ConfigProvider.layer(
+        ConfigProvider.fromUnknown(
+          Object.fromEntries(Object.entries(env).filter(([, value]) => value !== "")),
+        ),
+      ),
+    ),
+  );

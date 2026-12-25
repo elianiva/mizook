@@ -4,6 +4,7 @@ import { agentsTools, profileTools } from "./agent-tools.ts";
 import { artifactTools } from "./artifact-tools.ts";
 import { automationTools } from "./automation-tools.ts";
 import { ToolError } from "./errors.ts";
+import { isWebPlace } from "./host.ts";
 import { intentTools } from "./intent-tools.ts";
 import {
   DATE_DESCRIPTION,
@@ -43,7 +44,7 @@ const sendToUser = defineTool({
   run: (a, place) =>
     Effect.gen(function* () {
       if (!place) return yield* new ToolError({ reason: "no chat to send to here" });
-      if (place.startsWith("web:"))
+      if (isWebPlace(place))
         return yield* new ToolError({
           reason: "a web thread has no send_to_user; write your answer as text",
         });

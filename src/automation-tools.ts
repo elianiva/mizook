@@ -3,7 +3,7 @@ import type { Automation } from "./automations.ts";
 import { Settings } from "./config.ts";
 import { ScheduleError, ToolError } from "./errors.ts";
 import { formatDate } from "./format.ts";
-import { Agents, AutomationsClient, GlobalSkills, Self } from "./host.ts";
+import { Agents, agentSlug, AutomationsClient, GlobalSkills, Self } from "./host.ts";
 import { describeAutomation } from "./runner.ts";
 import type { Spec } from "./schedule.ts";
 import { Skills } from "./skills.ts";
@@ -104,8 +104,8 @@ const specOf = (
 const agentIdBySlugDefaultingToSelf = (slug: string | undefined) =>
   Effect.gen(function* () {
     const self = yield* Self;
-    const wanted = slug?.trim().replace(/^\//, "").toLowerCase();
-    if (!wanted || wanted === self.slug) return self.id;
+    const wanted = agentSlug(slug ?? "");
+    if (wanted === "" || wanted === self.slug) return self.id;
     const found = (yield* (yield* Agents).all).find((x) => x.slug === wanted);
     if (!found) return yield* new ToolError({ reason: `no agent "${slug}"` });
     return found.id;

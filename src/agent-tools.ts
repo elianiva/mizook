@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect";
 import { describeAgentAction, encodeAgentAction, type AgentAction } from "./agent-manage.ts";
 import { Approvals } from "./approvals.ts";
 import { ToolError } from "./errors.ts";
-import { Agents, describeProfile, ProfileStore, Self } from "./host.ts";
+import { Agents, agentSlug, describeProfile, ProfileStore, Self } from "./host.ts";
 import { defineTool, described } from "./tool.ts";
 
 export const AskAgentArgs = Schema.Struct({
@@ -97,8 +97,8 @@ export const agentsTools = (toolPaths: () => ReadonlyArray<string>) => [
             )
             .join("\n");
         }
-        const slug = a.slug?.trim().replace(/^\//, "").toLowerCase();
-        if (!slug) return yield* new ToolError({ reason: `${a.action} needs a slug` });
+        const slug = agentSlug(a.slug ?? "");
+        if (slug === "") return yield* new ToolError({ reason: `${a.action} needs a slug` });
         const known = new Set([...toolPaths(), ...toolPaths().map((p) => p.split(".")[0])]);
         const tools =
           a.tools === undefined
@@ -116,7 +116,7 @@ export const agentsTools = (toolPaths: () => ReadonlyArray<string>) => [
         const action: AgentAction = {
           op: a.action,
           slug,
-          ...(a.new_slug !== undefined && { newSlug: a.new_slug.trim().toLowerCase() }),
+          ...(a.new_slug !== undefined && { newSlug: agentSlug(a.new_slug) }),
           ...(a.name !== undefined && { name: a.name }),
           ...(a.role !== undefined && { role: a.role }),
           ...(a.persona !== undefined && { persona: a.persona }),

@@ -31,7 +31,7 @@ import { WebThreads } from "./chat/threads.ts";
 import { ServerFrame } from "@mizook/chat-sync";
 import type { WebTurnResult } from "./chat/types.ts";
 import type { Attachment } from "@mizook/chat-sync";
-import { Agents, Self } from "./host.ts";
+import { Agents, isWebPlace, Self } from "./host.ts";
 import { Usage } from "./usage.ts";
 import { State } from "./state.ts";
 
@@ -136,7 +136,6 @@ export class Bot extends Context.Service<
       });
 
       const connectAdapters = () => chat.initialize();
-      const isWebPlace = (place: string) => place.startsWith("web:");
 
       const post = (threadId: string, text: string) =>
         Effect.tryPromise({

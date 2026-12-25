@@ -1,4 +1,4 @@
-import type { Overview } from "@mizook/admin-api";
+import type { EditOutcome, Overview } from "@mizook/admin-api";
 import { ClientFrameJson, ServerFrame } from "@mizook/chat-sync";
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Option, Schema } from "effect";
@@ -8,6 +8,7 @@ import { Bot, RECOVER_AFTER_MS } from "./bot.ts";
 import type { Env } from "./env.ts";
 import { fromRefusable, StateError, ToolError } from "./errors.ts";
 import {
+  agentSlug,
   checkProfile,
   shortPlace,
   type AgentInfo,
@@ -17,6 +18,7 @@ import {
 import type { HubSkills } from "./hub.ts";
 import { makeRuntime, type AppRuntime, type Capabilities } from "./runtime.ts";
 import { agentObject, automationsObject, hubObject } from "./objects.ts";
+import { sqlStorageDriver } from "./sql.ts";
 import { Usage, type Spend } from "./usage.ts";
 import { Artifacts } from "./artifacts.ts";
 import { Commands } from "./commands.ts";
@@ -25,7 +27,7 @@ import { Approvals } from "./approvals.ts";
 import { WebThread } from "./chat/web-thread.ts";
 import { WebLive } from "./chat/web-live.ts";
 import * as read from "./admin/read.ts";
-import { edit as applyEdit, type EditOutcome } from "./admin/edit.ts";
+import { edit as applyEdit } from "./admin/edit.ts";
 
 const RELOAD_DELAY_MS = 1_500;
 
@@ -126,7 +128,10 @@ export class AgentObject extends DurableObject<Env> {
   }
 
   private get doName(): string {
-    return this.ctx.id.name ?? "agent:main";
+    const { name } = this.ctx.id;
+    if (name === undefined)
+      throw new StateError({ operation: "open agent", cause: "the object has no name" });
+    return name;
   }
 
   private hub(): HubStub {
@@ -178,7 +183,7 @@ export class AgentObject extends DurableObject<Env> {
         ask: (agent, question) =>
           Effect.gen(function* () {
             const all = yield* Effect.promise(() => hub().agents());
-            const wanted = agent.trim().replace(/^\//, "").toLowerCase();
+            const wanted = agentSlug(agent);
             const found = all.find((a) => a.slug === wanted || a.name.toLowerCase() === wanted);
             if (!found) {
               return yield* new ToolError({
@@ -256,10 +261,7 @@ export class AgentObject extends DurableObject<Env> {
     return this.runtime.runPromise(Usage.use((usage) => usage.spend));
   }
 
-  private readonly dashboardSql = {
-    all: <T>(query: string, ...args: unknown[]) =>
-      this.ctx.storage.sql.exec(query, ...(args as never[])).toArray() as T[],
-  };
+  private readonly dashboardSql = sqlStorageDriver(this.ctx.storage.sql);
 
   /** The overview page, typed, for the Worker's pages that read one field of it. */
   async overview(): Promise<Overview> {
@@ -271,8 +273,6 @@ export class AgentObject extends DurableObject<Env> {
     const now = Date.now();
     const num = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
     switch (page) {
-      case "overview":
-        return this.overview();
       case "messages":
         return read.messages(sql, {
           ...(params.kind && { kind: params.kind }),
@@ -307,7 +307,7 @@ export class AgentObject extends DurableObject<Env> {
     }
   }
 
-  async edit(who: string, kind: string, input: unknown): Promise<EditOutcome> {
+  async edit(who: string, kind: string, input: Record<string, unknown>): Promise<EditOutcome> {
     const result = await this.runtime.runPromise(
       applyEdit(kind, input).pipe(
         Effect.match({
@@ -316,12 +316,12 @@ export class AgentObject extends DurableObject<Env> {
         }),
       ),
     );
-    const data =
-      input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
-    const action = typeof data.action === "string" ? data.action : "save";
+    const action = typeof input.action === "string" ? input.action : "save";
     const label =
-      kind === "skills" && typeof data.name === "string" && data.name !== "" ? `:${data.name}` : "";
-    const target = kind === "intents" || kind === "policies" ? Number(data.id) || 0 : 0;
+      kind === "skills" && typeof input.name === "string" && input.name !== ""
+        ? `:${input.name}`
+        : "";
+    const target = kind === "intents" || kind === "policies" ? Number(input.id) || 0 : 0;
     await this.runtime.runPromise(
       State.use((state) =>
         state.audit(who, `agent:${kind}:${action}${label}`, target, result.ok),
@@ -330,28 +330,21 @@ export class AgentObject extends DurableObject<Env> {
     return result;
   }
 
-  async act(who: string, action: string, id: number): Promise<boolean> {
-    const done = await this.runtime.runPromise(
-      Effect.gen(function* () {
-        const bot = yield* Bot;
-        if (action === "approve" || action === "deny" || action === "always") {
-          const pending = yield* bot.approve(id, action !== "deny", action === "always");
-          if (!pending) return { ok: false, after: undefined };
-          return { ok: true, after: pending.resume };
-        }
-        return { ok: false, after: undefined };
-      }),
+  async act(who: string, action: "approve" | "always" | "deny", id: number): Promise<boolean> {
+    const pending = await this.runtime.runPromise(
+      Bot.use((bot) => bot.approve(id, action !== "deny", action === "always")),
     );
-    await this.runtime.runPromise(State.use((state) => state.audit(who, action, id, done.ok)));
-    if (done.after) {
-      const resumeExecutorThenTurn = done.after;
+    const ok = pending !== undefined;
+    await this.runtime.runPromise(State.use((state) => state.audit(who, action, id, ok)));
+    if (ok) {
+      const resumeExecutorThenTurn = pending.resume;
       this.ctx.waitUntil(
         this.runtime.runPromise(
           resumeExecutorThenTurn.pipe(Effect.andThen(Effect.promise(() => this.rearmAlarm()))),
         ),
       );
     }
-    return done.ok;
+    return ok;
   }
 
   /** Changes or deletes an artifact; false when there is none. */
@@ -428,7 +421,6 @@ export class AgentObject extends DurableObject<Env> {
    */
   private openWebThread(request: Request): Response {
     const threadId = new URL(request.url).pathname.split("/").at(-1) ?? "";
-    if (!/^[\w-]{1,64}$/.test(threadId)) return new Response("Bad thread", { status: 400 });
     const place = `web:${threadId}`;
     const pair = new WebSocketPair();
     const [browser, server] = [pair[0], pair[1]];
@@ -443,7 +435,6 @@ export class AgentObject extends DurableObject<Env> {
   override async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const { place, who } = socket.deserializeAttachment() as { place: string; who: string };
     const text = typeof data === "string" ? data : new TextDecoder().decode(data);
-    if (text === "ping") return socket.send("pong");
     const frame = Schema.decodeOption(ClientFrameJson)(text);
     if (Option.isNone(frame)) return;
     if (frame.value._tag === "Approve") {

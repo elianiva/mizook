@@ -2,11 +2,11 @@ import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/
 import { Memory } from "@mizook/memory";
 import { sqliteStore } from "@mizook/memory/sqlite";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { ConfigProvider, Effect, Layer, ManagedRuntime } from "effect";
+import { Effect, Layer, ManagedRuntime } from "effect";
 import { Agent } from "./agent.ts";
 import { Bot } from "./bot.ts";
 import { Browser } from "./browser.ts";
-import { Settings } from "./config.ts";
+import { Settings, settingsFrom } from "./config.ts";
 import { Durable } from "./durable.ts";
 import type { Env } from "./env.ts";
 import { formatDate } from "./format.ts";
@@ -64,10 +64,6 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
   const sqlLayer = Sql.layer(sql);
   const usage = Usage.layer.pipe(Layer.provideMerge(sqlLayer));
 
-  const varsSet = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ""));
-  const fromEnv = Settings.layer.pipe(
-    Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(varsSet))),
-  );
   const settings = Layer.effect(
     Settings,
     Effect.gen(function* () {
@@ -81,7 +77,7 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
         ...(own.timezone !== undefined && { timezone: own.timezone }),
         ...(own.budget !== undefined && Number.isFinite(budget) && { budgetDaily: budget }),
       });
-    }).pipe(Effect.provide(fromEnv)),
+    }).pipe(Effect.provide(settingsFrom(env))),
   ).pipe(Layer.provide(sqlLayer));
   const models = Models.layer.pipe(Layer.provideMerge(settings));
   const memory = Layer.unwrap(

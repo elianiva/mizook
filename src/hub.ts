@@ -5,13 +5,20 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { menuWith, RESERVED_COMMANDS } from "./command-list.ts";
-import type { AgentChange, AgentInfo, AgentSpec, Profile, WebThreadInfo } from "./host.ts";
+import {
+  isWebPlace,
+  type AgentChange,
+  type AgentInfo,
+  type AgentSpec,
+  type Profile,
+  type WebThreadInfo,
+} from "./host.ts";
 import type { Env } from "./env.ts";
 import { agentDoName, agentObject } from "./objects.ts";
 import type { InvalidInput, Refusable, StateError } from "./errors.ts";
 import { WEB_PERSONA, WEB_ROLE } from "./persona.ts";
 import { Skills, type Skill } from "./skills.ts";
-import { Sql, type SqlDriver } from "./sql.ts";
+import { Sql, sqlStorageDriver } from "./sql.ts";
 
 const DEFAULT_SLUG = "mizook";
 
@@ -180,13 +187,9 @@ export class Hub extends DurableObject<Env> {
         );
       sql.exec(`INSERT INTO hub_meta (key, value) VALUES ('default_web', ?)`, webId);
     }
-    const hubSqlDriver: SqlDriver = {
-      all: <T>(query: string, ...params: unknown[]) =>
-        sql.exec(query, ...(params as never[])).toArray() as T[],
-    };
     this.skills = Effect.runPromise(
       Skills.use(Effect.succeed).pipe(
-        Effect.provide(Skills.layer.pipe(Layer.provide(Sql.layer(hubSqlDriver)))),
+        Effect.provide(Skills.layer.pipe(Layer.provide(Sql.layer(sqlStorageDriver(sql))))),
       ),
     );
     const republishMenu = this.syncMenu();
@@ -413,7 +416,7 @@ export class Hub extends DurableObject<Env> {
       (agentId !== undefined ? this.row(agentId) : undefined) ??
       (command !== undefined && !RESERVED_COMMANDS.has(command) ? this.row(command) : undefined) ??
       (bound && this.row(bound.agent_id)) ??
-      this.row(place.startsWith("web:") ? this.webDefaultId : this.defaultId)!;
+      this.row(isWebPlace(place) ? this.webDefaultId : this.defaultId)!;
     this.ctx.storage.sql.exec(`UPDATE agents SET last_active = ? WHERE id = ?`, Date.now(), row.id);
     return this.info(row);
   }
@@ -421,7 +424,7 @@ export class Hub extends DurableObject<Env> {
   bind(place: string, key: string | undefined): AgentInfo | undefined {
     if (key === undefined) {
       this.ctx.storage.sql.exec(`DELETE FROM bindings WHERE place = ?`, place);
-      return this.agent(place.startsWith("web:") ? this.webDefaultId : this.defaultId);
+      return this.agent(isWebPlace(place) ? this.webDefaultId : this.defaultId);
     }
     const row = this.row(key);
     if (!row) return undefined;
