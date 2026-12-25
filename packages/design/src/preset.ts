@@ -205,9 +205,6 @@ export const mizookPreset = definePreset({
           xl: { value: "19px" },
           "2xl": { value: "26px" },
           "3xl": { value: "30px" },
-          "4xl": { value: "40px" },
-          "5xl": { value: "56px" },
-          "6xl": { value: "80px" },
         },
         letterSpacings: {
           tight: { value: "-0.02em" },
