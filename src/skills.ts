@@ -1,8 +1,8 @@
+import { SKILL_NAME } from "@mizook/admin-api";
 import { Context, Effect, Layer, Schema } from "effect";
 import { InvalidInput, StateError } from "./errors.ts";
 import { Sql } from "./sql.ts";
 
-const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_SKILL_DESCRIPTION = 200;
 const MAX_SKILL_BODY = 24_000;
 

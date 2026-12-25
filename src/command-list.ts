@@ -26,8 +26,6 @@ export const RESERVED_COMMANDS: ReadonlySet<string> = new Set([
   "start",
 ]);
 
-export const AGENT_SLUG = /^[a-z][a-z0-9_]{1,31}$/;
-
 export const menuWith = (
   agents: ReadonlyArray<{ readonly slug: string; readonly name: string; readonly role: string }>,
 ): Array<{ command: string; description: string }> => [

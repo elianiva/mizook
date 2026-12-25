@@ -98,6 +98,8 @@ export const Profile = Schema.Struct({
 });
 export type Profile = typeof Profile.Type;
 
+export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
 export const SkillRow = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
@@ -183,6 +185,9 @@ export const ArtifactSource = Schema.Struct({
   text: Schema.String,
   size: Schema.Finite,
 });
+
+/** An agent's slug, which doubles as its chat command. */
+export const AGENT_SLUG = /^[a-z][a-z0-9_]{1,31}$/;
 
 /** An agent as the Agents page shows it. `tools: null` is every tool. */
 export const AgentRow = Schema.Struct({

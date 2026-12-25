@@ -7,6 +7,7 @@ import {
   AgentEdit,
   AgentKind,
   Decision,
+  SKILL_NAME,
   type IntentRow,
   type PolicyRow,
   type Profile,
@@ -119,7 +120,7 @@ const agentReady = (editor: AgentEditor): boolean => {
   if (editor.kind === "skills") {
     const name = editor.id || (fields.name ?? "");
     return (
-      /^[a-z0-9][a-z0-9-]{0,63}$/.test(name) &&
+      SKILL_NAME.test(name) &&
       (fields.description ?? "").trim() !== "" &&
       (fields.body ?? "").trim() !== ""
     );

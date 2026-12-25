@@ -1,6 +1,7 @@
+import { AGENT_SLUG } from "@mizook/admin-api";
 import { Arbitrary, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { AGENT_SLUG, COMMANDS, menuWith, RESERVED_COMMANDS } from "../src/command-list.ts";
+import { COMMANDS, menuWith, RESERVED_COMMANDS } from "../src/command-list.ts";
 import { property } from "./property.ts";
 
 const RESERVED = [...COMMANDS.map((c) => c.command), "start"];

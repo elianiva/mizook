@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { AgentKind, type AgentManagement } from "@mizook/admin-api";
+import { AGENT_SLUG, AgentKind, type AgentManagement } from "@mizook/admin-api";
 
 const Fields = Schema.Record(Schema.String, Schema.String);
 
@@ -26,8 +26,6 @@ export const listOf = (text: string): string[] =>
     .split(/[\n,]+/)
     .map((entry) => entry.trim())
     .filter((entry) => entry !== "");
-
-export const AGENT_SLUG = /^[a-z][a-z0-9_]{1,31}$/;
 
 export const agentFormReady = (form: AgentForm): boolean => {
   const slug = (form.fields["slug"] ?? "").trim();

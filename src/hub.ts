@@ -1,9 +1,10 @@
+import { AGENT_SLUG } from "@mizook/admin-api";
 import { DurableObject, RpcTarget } from "cloudflare:workers";
 import { Effect, Layer, Option, Schema } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { AGENT_SLUG, menuWith, RESERVED_COMMANDS } from "./command-list.ts";
+import { menuWith, RESERVED_COMMANDS } from "./command-list.ts";
 import type { AgentChange, AgentInfo, AgentSpec, Profile, WebThreadInfo } from "./host.ts";
 import type { Env } from "./env.ts";
 import { agentDoName, agentObject } from "./objects.ts";

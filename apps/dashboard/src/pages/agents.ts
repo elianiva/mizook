@@ -3,12 +3,12 @@ import { Option, Array } from "effect";
 import type { Html } from "foldkit/html";
 import { icon } from "@mizook/ui/icon";
 import { isArmed } from "@mizook/ui/confirmation";
-import type { AgentRow } from "@mizook/admin-api";
+import { AGENT_SLUG, type AgentRow } from "@mizook/admin-api";
 
 import { agentsQuery } from "../api.ts";
 import { Message } from "../message.ts";
 import type { Model } from "../model.ts";
-import { type AgentForm, agentFormReady, AGENT_SLUG } from "../forms.ts";
+import { type AgentForm, agentFormReady } from "../forms.ts";
 import { type H, remote, skeletonView } from "../view/common.ts";
 import { agentInput, agentTextarea } from "./agent-editor.ts";
 import { mono, ui as shared } from "../ui.ts";
