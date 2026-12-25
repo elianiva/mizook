@@ -23,7 +23,14 @@ const MEMORY_PAGE = 200;
 const SettingsFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const DataFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const ArtifactsFile = Schema.fromJsonString(
-  Schema.Array(Schema.Struct({ name: Schema.String, contentType: Schema.String })),
+  Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      contentType: Schema.String,
+      // Archives from before 2026-12-25 lack it.
+      visibility: Schema.optionalKey(Schema.Literals(["public", "private"])),
+    }),
+  ),
 );
 const SkillsFile = Schema.fromJsonString(
   Schema.Array(
@@ -126,6 +133,7 @@ export class Backup extends Context.Service<
           published.map(({ artifact }) => ({
             name: artifact.name,
             contentType: artifact.contentType,
+            visibility: artifact.visibility,
           })),
         ).pipe(Effect.orDie);
         for (const { artifact, body, data } of published) {
@@ -284,10 +292,11 @@ export class Backup extends Context.Service<
             const meta = text("artifacts.json");
             if (meta) {
               const all = yield* Schema.decodeEffect(ArtifactsFile)(meta).pipe(Effect.orDie);
-              for (const { name, contentType } of all) {
+              for (const { name, contentType, visibility = "private" } of all) {
                 const body = files[`artifacts/${name}`];
                 if (body) {
                   yield* artifacts.publish(agentDurableObjectName, name, body, contentType);
+                  yield* artifacts.setVisibility(name, visibility);
                   const saved = text(`artifacts-data/${name}.json`);
                   if (saved) {
                     const data = yield* Schema.decodeEffect(DataFile)(saved).pipe(Effect.orDie);

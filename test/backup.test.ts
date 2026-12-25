@@ -13,6 +13,7 @@ import { Intents } from "../src/intents.ts";
 import { Policies } from "../src/policies.ts";
 import { Skills } from "../src/skills.ts";
 import { State } from "../src/state.ts";
+import { tarEnd, tarEntry } from "../src/tar.ts";
 import { property } from "./property.ts";
 
 const settings = Settings.layer.pipe(
@@ -291,6 +292,44 @@ test("an image comes back from a backup byte for byte", () => {
     }),
   );
 });
+
+test("a restored artifact keeps its visibility, on its row and on its public copy", () =>
+  backedUp(
+    Effect.gen(function* () {
+      const artifacts = yield* Artifacts;
+      yield* artifacts.publish("c", "open", "x", "text/plain");
+      yield* artifacts.publish("c", "secret", "x", "text/plain");
+      yield* artifacts.setVisibility("secret", "private");
+    }),
+    Effect.gen(function* () {
+      const blobs = yield* Blobs;
+      const found = yield* (yield* Artifacts).list;
+      expect(found.map((a) => [a.name, a.visibility])).toEqual([
+        ["open", "public"],
+        ["secret", "private"],
+      ]);
+      for (const a of found)
+        expect((yield* blobs.get(`a/${a.token}`))!.meta.visibility).toBe(a.visibility);
+    }),
+  ));
+
+test("an artifact from an archive that never recorded visibility comes back private", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const entries = [
+        ...(yield* tarEntry(
+          "artifacts.json",
+          JSON.stringify([{ name: "old", contentType: "text/plain" }]),
+          0,
+        )),
+        ...(yield* tarEntry("artifacts/old", "x", 0)),
+        tarEnd(),
+      ];
+      const tar = Uint8Array.from(entries.flatMap((part) => [...part]));
+      yield* (yield* Backup).restoreTar(tar);
+      expect((yield* (yield* Artifacts).list).map((a) => a.visibility)).toEqual(["private"]);
+    }).pipe(Effect.provide(channel(Blobs.memory))),
+  ));
 
 property(
   "a backup is taken the first time a day has passed since the last one, and only the newest fourteen are kept",
