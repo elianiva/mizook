@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
+import { Base64Url } from "effect/encoding";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import type { Env } from "../env.ts";
@@ -26,11 +27,8 @@ const Claims = Schema.Struct({
 
 const decoder = new TextDecoder();
 
-const fromBase64Url = (text: string): Uint8Array<ArrayBuffer> => {
-  const padded = text.replaceAll("-", "+").replaceAll("_", "/");
-  const raw = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
-  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
-};
+/** Throws on bad input, inside the callers' `Effect.try`. */
+const fromBase64Url = (text: string) => new Uint8Array(Result.getOrThrow(Base64Url.decode(text)));
 
 const decodeJson = <S extends Schema.Decoder<unknown>>(schema: S, part: string) =>
   Effect.try({

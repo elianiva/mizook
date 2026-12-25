@@ -1,4 +1,5 @@
 import { Context, Effect, Layer } from "effect";
+import { Base64 } from "effect/encoding";
 import { BrowserError } from "./errors.ts";
 
 export interface BrowserPage {
@@ -94,13 +95,6 @@ export const publicUrl = (input: string): Effect.Effect<URL, BrowserError> =>
     return url;
   });
 
-const decodeBase64 = (text: string): Uint8Array => {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-};
-
 const PAGE_LOAD_TIMEOUT_MS = 30_000;
 const MAX_ERROR_DETAIL_CHARS = 300;
 
@@ -152,12 +146,19 @@ export class Browser extends Context.Service<
               });
             }
             const { title, text } = splitFrontmatter(body.result?.markdown ?? "");
-            const screenshot = body.result?.screenshot;
+            const encoded = body.result?.screenshot;
+            const screenshot = encoded
+              ? yield* Effect.fromResult(Base64.decode(encoded)).pipe(
+                  Effect.mapError(
+                    () => new BrowserError({ url: input, reason: "the screenshot is not base64" }),
+                  ),
+                )
+              : undefined;
             return {
               url: url.toString(),
               title,
               text,
-              screenshot: screenshot ? decodeBase64(screenshot) : undefined,
+              screenshot,
             } satisfies BrowserPage;
           }),
       }),
