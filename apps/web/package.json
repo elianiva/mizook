@@ -15,11 +15,8 @@
     "@openuidev/lang-core": "1.2.1",
     "@pierre/highlights": "^0.6.0",
     "@pierre/words": "^0.3.0",
-    "@typeonce/effect-machine": "0.48.0",
     "@yielded/sync": "0.1.0-beta.5",
     "@yielded/sync-local-indexeddb": "0.1.0-beta.5",
-    "@yielded/sync-persistence": "0.1.0-beta.5",
-    "@yielded/sync-platform-browser": "0.1.0-beta.5",
     "effect": "4.1.7",
     "foldkit": "0.171.1",
     "marked": "18.4.0"

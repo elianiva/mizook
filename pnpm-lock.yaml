@@ -149,19 +149,10 @@ importers:
       '@pierre/words':
         specifier: ^0.3.0
         version: 0.3.0(@pierre/highlights@0.6.0)
-      '@typeonce/effect-machine':
-        specifier: 0.48.0
-        version: 0.48.0(effect@4.1.7)
       '@yielded/sync':
         specifier: 0.1.0-beta.5
         version: 0.1.0-beta.5(effect@4.1.7)
       '@yielded/sync-local-indexeddb':
-        specifier: 0.1.0-beta.5
-        version: 0.1.0-beta.5(effect@4.1.7)
-      '@yielded/sync-persistence':
-        specifier: 0.1.0-beta.5
-        version: 0.1.0-beta.5(effect@4.1.7)
-      '@yielded/sync-platform-browser':
         specifier: 0.1.0-beta.5
         version: 0.1.0-beta.5(effect@4.1.7)
       effect:
@@ -1115,11 +1106,6 @@ packages:
   '@earendil-works/pi-telemetry@1.8.0':
     resolution: {integrity: sha512-jqDSA1DXSS7zBdXQGZENjqbs9aG0ph4uqjuCzcYqPmYBUJiAontFUvjTH44MCb4TdHrf4JsjAg+v5Jh6MSDTjA==}
     engines: {node: '>=22.19.0'}
-
-  '@effect/platform-browser@4.1.0':
-    resolution: {integrity: sha512-IEyaPzejKozHDupOUSjQIgQYGv2C0I828up8z7/nvQTHzmQHUS2/tGMEwXX/FwAvnrWZ0H9MhlhTl18ZgCHQiQ==}
-    peerDependencies:
-      effect: 4.1.7
 
   '@effect/platform-browser@4.1.4':
     resolution: {integrity: sha512-oh6SxR62VaU8xzpVloHRJwK4ADBXCzlnjgcvV6zHc9h4PwmdhQvlfrXFu38tvqJTgK31Z1VnzbkLtymWHbEUSA==}
@@ -2888,11 +2874,6 @@ packages:
 
   '@yielded/sync-persistence@0.1.0-beta.5':
     resolution: {integrity: sha512-AXSMZGk3jzo12GdClcBQxdadKIaLzrybXpb1Ina9xUZwTKILSxzRRtWCTMD8fNYElBYwcLECVvY285Xt9kVA0Q==}
-    peerDependencies:
-      effect: 4.1.7
-
-  '@yielded/sync-platform-browser@0.1.0-beta.5':
-    resolution: {integrity: sha512-XAAyzDRHoMQaEg8E403Ss58d/QZoDyCCRrYnlJH3gc4ivFgTfuRT78/UERumwYQ4x4yYp/b5Xwbw8IjtldnTWQ==}
     peerDependencies:
       effect: 4.1.7
 
@@ -6256,10 +6237,6 @@ snapshots:
 
   '@earendil-works/pi-telemetry@1.8.0': {}
 
-  '@effect/platform-browser@4.1.0(effect@4.1.7)':
-    dependencies:
-      effect: 4.1.7
-
   '@effect/platform-browser@4.1.4(effect@4.1.7)':
     dependencies:
       effect: 4.1.7
@@ -7475,12 +7452,6 @@ snapshots:
 
   '@yielded/sync-persistence@0.1.0-beta.5(effect@4.1.7)':
     dependencies:
-      '@yielded/sync': 0.1.0-beta.5(effect@4.1.7)
-      effect: 4.1.7
-
-  '@yielded/sync-platform-browser@0.1.0-beta.5(effect@4.1.7)':
-    dependencies:
-      '@effect/platform-browser': 4.1.0(effect@4.1.7)
       '@yielded/sync': 0.1.0-beta.5(effect@4.1.7)
       effect: 4.1.7
 
