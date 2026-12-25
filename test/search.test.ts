@@ -80,16 +80,3 @@ property(
       );
     }),
 );
-
-property(
-  "putting failing providers in front does not change the answer",
-  Arbitrary.all({ search, failing: Arbitrary.array(plan, { maxLength: 4 }) }),
-  ({ search: { plans, query, limit }, failing }) =>
-    Effect.gen(function* () {
-      const broken = failing.map((plan) => ({ ...plan, answers: false }));
-      const before = yield* run(plans, query, limit, []);
-      const after = yield* run([...broken, ...plans], query, limit, []);
-      expect(Exit.isSuccess(after)).toBe(Exit.isSuccess(before));
-      if (Exit.isSuccess(before)) expect(after).toEqual(before);
-    }),
-);

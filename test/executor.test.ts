@@ -69,7 +69,6 @@ property(
     const paused = pausedExecution(body);
     expect(paused?.executionId).toBe(executionId);
     expect(paused?.summary).toBe(body.substring(0, 1_500));
-    expect(paused?.summary.length).toBe(Math.min(body.length, 1_500));
   },
   { size: 60 },
 );
