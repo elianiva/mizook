@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, rm } from "node:fs/promises";
 
 const root = new URL("..", import.meta.url).pathname;
 const dist = `${root}dist`;
@@ -19,7 +19,6 @@ if (missing !== undefined) {
   process.exitCode = 1;
 } else {
   await rm(dist, { recursive: true, force: true });
-  await mkdir(dist, { recursive: true });
   await cp(web, dist, { recursive: true });
   await cp(dashboard, `${dist}/admin`, { recursive: true });
 
