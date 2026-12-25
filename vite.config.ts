@@ -1,15 +1,6 @@
 import { defineConfig } from "vite-plus";
 
-const ignoredPaths = [
-  ".git/**",
-  ".repos/**",
-  ".alchemy/**",
-  ".wrangler/**",
-  "node_modules/**",
-  "dist/**",
-  "patches/**",
-  "**/styled-system/**",
-];
+const ignoredPaths = [".repos/**", "**/styled-system/**"];
 
 export default defineConfig({
   test: { exclude: ["**/node_modules/**", ".repos/**"] },
@@ -17,7 +8,6 @@ export default defineConfig({
   lint: {
     ignorePatterns: ignoredPaths,
     options: { typeAware: true, typeCheck: true },
-    plugins: ["typescript", "unicorn", "oxc"],
     rules: {
       "typescript/await-thenable": "error",
       "typescript/no-array-delete": "error",

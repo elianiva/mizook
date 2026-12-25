@@ -6,8 +6,6 @@ exclude = [".repos/**", "**/styled-system/**", "**/dist/**", ".alchemy/**"]
 
 [rules]
 packs = ["typescript"]
-dir = ".semguard/rules"
-warn = []
 deny = [
   "src-no-alchemy",
   "memory-no-host",
@@ -18,4 +16,3 @@ deny = [
   "web-css-only-panda",
   "typescript/no-console",
 ]
-off = []
