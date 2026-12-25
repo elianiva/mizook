@@ -1,5 +1,5 @@
 import { css } from "../../styled-system/css";
-import { Array } from "effect";
+import { Array, Order } from "effect";
 import type { Html } from "foldkit/html";
 import type { ScheduleRow } from "@mizook/admin-api";
 
@@ -21,8 +21,22 @@ const ui = {
   clamp3: css({ lineClamp: "3", wordBreak: "break-word", lineHeight: "1.55" }),
 };
 
+/** A webhook has no next time: the server sends 0 for it, so the spec's kind decides. */
+const waitsForCall = (schedule: ScheduleRow): boolean =>
+  describeSpec(schedule.spec).kind === "webhook";
+
+const soonestFirst = Order.mapInput(Order.Number, (schedule: ScheduleRow) =>
+  waitsForCall(schedule) ? Infinity : schedule.nextAt,
+);
+
 const scheduleCard = (model: Model, schedule: ScheduleRow, h: H): Html => {
   const info = describeSpec(schedule.spec);
+  const [next, at] = waitsForCall(schedule)
+    ? ["waiting", "for a call"]
+    : [
+        until(schedule.nextAt),
+        `${inZone(schedule.nextAt, info.timezone)} ${info.timezone === "UTC" ? "UTC" : ""}`.trim(),
+      ];
   return h.keyed("div")(
     String(schedule.id),
     [h.Class(ui.card)],
@@ -30,13 +44,8 @@ const scheduleCard = (model: Model, schedule: ScheduleRow, h: H): Html => {
       h.div(
         [h.Class(ui.cardWhen)],
         [
-          h.span([h.Class(ui.cardCountdown)], [until(schedule.nextAt)]),
-          h.span(
-            [h.Class(`${ui.muted} ${ui.mono}`)],
-            [
-              `${inZone(schedule.nextAt, info.timezone)} ${info.timezone === "UTC" ? "UTC" : ""}`.trim(),
-            ],
-          ),
+          h.span([h.Class(ui.cardCountdown)], [next]),
+          h.span([h.Class(`${ui.muted} ${ui.mono}`)], [at]),
         ],
       ),
       h.div(
@@ -83,7 +92,9 @@ export const schedulesView = (model: Model, channel: string, h: H): Html =>
             ),
             h.div(
               [h.Class(ui.cards)],
-              Array.map(schedules, (schedule) => scheduleCard(model, schedule, h)),
+              Array.map(Array.sort(schedules, soonestFirst), (schedule) =>
+                scheduleCard(model, schedule, h),
+              ),
             ),
           ],
         ),

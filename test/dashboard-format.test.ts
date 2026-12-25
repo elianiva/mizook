@@ -183,7 +183,7 @@ const unrecognized = Arbitrary.flatMap(oneOf(["text", "kind", "shape", "literal"
     case "kind":
       return Arbitrary.map(
         Arbitrary.schema(Schema.String).pipe(
-          Arbitrary.filter((k) => !["cron", "once", "watch"].includes(k)),
+          Arbitrary.filter((k) => !["cron", "once", "watch", "webhook"].includes(k)),
         ),
         (kind) => JSON.stringify({ kind, expr: "0 9 * * *", at: "x", url: "x" }),
       );

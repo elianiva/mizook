@@ -73,7 +73,7 @@ const dayNames = (field: string): string | undefined => {
 };
 
 export interface SpecInfo {
-  readonly kind: "cron" | "once" | "watch" | "other";
+  readonly kind: "cron" | "once" | "watch" | "webhook" | "other";
   readonly cadence: string;
   readonly timezone: string;
   readonly detail: string;
@@ -130,6 +130,9 @@ const describeParsedSpec = (json: string, spec: Readonly<Record<string, unknown>
         timezone: "UTC",
         detail: spec["url"],
       };
+    }
+    if (spec["kind"] === "webhook") {
+      return { kind: "webhook", cadence: "On its webhook link", timezone: "UTC", detail: "" };
     }
   }
   return unrecognizedSpecShownAsIs(json);
