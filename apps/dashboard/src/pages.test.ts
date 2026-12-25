@@ -1,10 +1,10 @@
 import { Option, Result } from "effect";
 import { fromString } from "foldkit/url";
 import { Scene } from "foldkit/test";
-import { test } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import type { ScheduleRow } from "@mizook/admin-api";
 
-import { schedulesQuery } from "./api.ts";
+import { channelsQuery, schedulesQuery } from "./api.ts";
 import { Message } from "./message.ts";
 import type { Model } from "./model.ts";
 import { init, update } from "./update.ts";
@@ -32,6 +32,20 @@ const automation = (id: number, spec: unknown, nextAt: number): ScheduleRow => (
   spec: JSON.stringify(spec),
   prompt: `job ${id}`,
   nextAt,
+});
+
+test("Retry loads the agents again when their list failed and the URL names none", () => {
+  const failed = update(
+    opened("/admin/log"),
+    Message.GotChannelsMessage({
+      message: channelsQuery.Message.CompletedFetch({
+        generation: 1,
+        result: Result.fail("Request failed (500)"),
+      }),
+    }),
+  ).model;
+  const retried = update(failed, Message.ClickedRetry());
+  expect(retried.commands?.map((command) => command.name)).toEqual(["FetchChannels"]);
 });
 
 test("a webhook automation waits for a call instead of showing a date", () => {

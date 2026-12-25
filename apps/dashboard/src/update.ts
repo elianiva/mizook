@@ -773,7 +773,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
         }),
       ),
 
-    ClickedRetry: () => loadRoute(model),
+    ClickedRetry: () => Update.combine(model, [loadChannels, loadRoute]),
 
     ClickedAction: ({ action, id }) => {
       const key = `${action}:${id}`;
