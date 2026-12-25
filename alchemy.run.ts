@@ -31,28 +31,31 @@ export default Alchemy.Stack(
           config: { clientId: githubOAuthClientId, clientSecret: githubOAuthClientSecret },
         })
       : undefined;
-    const dashboardAccessApplication = yield* Cloudflare.Access.Application("Admin", {
-      type: "self_hosted",
-      name: "Mizook dashboard",
-      domain: `${DOMAIN}/admin*`,
+    const adminOnly = {
       sessionDuration: "24h",
       ...(githubProvider && {
         allowedIdps: [githubProvider.identityProviderId],
         autoRedirectToIdentity: true,
       }),
-      policies: [{ decision: "allow", include: [{ email: yield* Config.String("ADMIN_EMAIL") }] }],
+      policies: [
+        {
+          decision: "allow" as const,
+          include: [{ email: yield* Config.String("ADMIN_EMAIL") }],
+        },
+      ],
+    };
+    const dashboardAccessApplication = yield* Cloudflare.Access.Application("Admin", {
+      type: "self_hosted",
+      name: "Mizook dashboard",
+      domain: `${DOMAIN}/admin*`,
+      ...adminOnly,
     });
 
     const chatAccessApplication = yield* Cloudflare.Access.Application("WebChat", {
       type: "self_hosted",
       name: "Mizook web chat",
       domain: `${DOMAIN}/c*`,
-      sessionDuration: "24h",
-      ...(githubProvider && {
-        allowedIdps: [githubProvider.identityProviderId],
-        autoRedirectToIdentity: true,
-      }),
-      policies: [{ decision: "allow", include: [{ email: yield* Config.String("ADMIN_EMAIL") }] }],
+      ...adminOnly,
     });
 
     const worker = yield* Cloudflare.Worker("Mizook", {
@@ -63,9 +66,7 @@ export default Alchemy.Stack(
       env: {
         AgentObject: Cloudflare.DurableObject<AgentObject>("AgentObject"),
         Hub: Cloudflare.DurableObject<Hub>("Hub"),
-        WebChat: Cloudflare.DurableObject<WebChatObject>("WebChatObject", {
-          className: "WebChatObject",
-        }),
+        WebChat: Cloudflare.DurableObject<WebChatObject>("WebChatObject"),
         Automations: Cloudflare.DurableObject<AutomationsObject>("Automations", {
           className: "AutomationsObject",
         }),
