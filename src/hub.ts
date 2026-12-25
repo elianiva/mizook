@@ -160,34 +160,26 @@ export class Hub extends DurableObject<Env> {
       );
       sql.exec(`INSERT INTO hub_meta (key, value) VALUES ('default', ?)`, id);
     }
-    const webRow = sql
-      .exec<AgentRow>(`SELECT ${COLUMNS} FROM agents WHERE slug = 'web'`)
-      .toArray()[0];
-    let webId = webRow?.id;
-    if (webId === undefined) {
-      webId = randomId();
-      sql.exec(
-        `INSERT INTO agents (id, slug, name, role, persona, tools, created)
-         VALUES (?, 'web', ?, ?, ?, '', ?)`,
-        webId,
-        `${env.AGENT_NAME || "Mizook"} Web`.slice(0, 64),
-        WEB_ROLE,
-        WEB_PERSONA,
-        Date.now(),
-      );
+    // The row stays when the user renames or deletes the web agent, so neither brings one back.
+    const hadWebAgent =
+      sql.exec(`SELECT 1 FROM hub_meta WHERE key = 'default_web'`).toArray().length > 0;
+    if (!hadWebAgent) {
+      const agentCalledWeb = sql
+        .exec<{ id: string }>(`SELECT id FROM agents WHERE slug = 'web'`)
+        .toArray()[0];
+      const webId = agentCalledWeb?.id ?? randomId();
+      if (agentCalledWeb === undefined)
+        sql.exec(
+          `INSERT INTO agents (id, slug, name, role, persona, tools, created)
+           VALUES (?, 'web', ?, ?, ?, '', ?)`,
+          webId,
+          `${env.AGENT_NAME || "Mizook"} Web`.slice(0, 64),
+          WEB_ROLE,
+          WEB_PERSONA,
+          Date.now(),
+        );
+      sql.exec(`INSERT INTO hub_meta (key, value) VALUES ('default_web', ?)`, webId);
     }
-    const savedWebDefault = sql
-      .exec<{ value: string }>(`SELECT value FROM hub_meta WHERE key = 'default_web'`)
-      .toArray()[0]?.value;
-    const savedWebAgentIsStillHere =
-      savedWebDefault !== undefined &&
-      sql.exec(`SELECT 1 FROM agents WHERE id = ?`, savedWebDefault).toArray().length > 0;
-    if (!savedWebAgentIsStillHere)
-      sql.exec(
-        `INSERT INTO hub_meta (key, value) VALUES ('default_web', ?)
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-        webId,
-      );
     const hubSqlDriver: SqlDriver = {
       all: <T>(query: string, ...params: unknown[]) =>
         sql.exec(query, ...(params as never[])).toArray() as T[],
