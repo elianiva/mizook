@@ -58,7 +58,7 @@ property(
         expect(yield* s.claim(t(Math.max(created, at - early)))).toEqual([]);
         expect((yield* s.claim(t(at + late))).map((x) => x.id)).toEqual([made.id]);
         expect(yield* s.claim(t(at + late + again))).toEqual([]);
-        expect(yield* s.list).toEqual([]);
+        expect((yield* s.all).filter((a) => a.active)).toEqual([]);
         expect(yield* s.nextAt).toBeUndefined();
       }),
     ),
@@ -127,7 +127,7 @@ property(
 );
 
 property(
-  "a paused automation is hidden from the active list and never claimed, and resumes at its next slot after the resume",
+  "a paused automation is listed as inactive and never claimed, and resumes at its next slot after the resume",
   Arbitrary.all({ created: instant, pausedFor: int(0, 30 * DAY) }),
   ({ created, pausedFor }) =>
     go(
@@ -136,13 +136,12 @@ property(
         const made = yield* s.create(everyTen, say("tick"), t(created));
         expect(yield* s.pause(made.id)).toBe(true);
         expect(yield* s.pause(made.id)).toBe(false);
-        expect(yield* s.list).toEqual([]);
         expect((yield* s.all).map((a) => a.active)).toEqual([false]);
         expect(yield* s.nextAt).toBeUndefined();
         const resumedAt = created + pausedFor;
         expect(yield* s.claim(t(resumedAt))).toEqual([]);
         expect(yield* s.resume(made.id, t(resumedAt))).toBe(true);
-        expect((yield* s.list).map((a) => a.id)).toEqual([made.id]);
+        expect((yield* s.all).map((a) => a.active)).toEqual([true]);
         expect(yield* s.nextAt).toBe(nextTenMinuteSlot(resumedAt));
         expect(yield* s.resume(made.id + 1, t(resumedAt))).toBe(false);
       }),
@@ -165,7 +164,6 @@ property(
         const seen = [];
         for (const hash of hashes) seen.push(yield* s.watchChanged(w.id, hash));
         expect(seen).toEqual(hashes.map((hash, i) => i > 0 && hashes[i - 1] !== hash));
-        expect((yield* s.get(w.id))?.lastHash).toBe(hashes.at(-1));
       }),
     ),
   { runs: 40 },

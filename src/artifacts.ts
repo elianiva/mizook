@@ -125,9 +125,7 @@ export class Artifacts extends Context.Service<
         visibility: row.visibility,
         url: `${publicUrl}/a/${row.token}/${row.name}`,
       });
-      const selectRows = sql.rows(Row);
-      const query = (operation: string, text: string, ...params: unknown[]) =>
-        selectRows(operation, text, ...params).pipe(Effect.map((found) => found.map(toArtifact)));
+      const query = sql.rows(Row, toArtifact);
       const all = query("list artifacts", `SELECT * FROM app_artifacts ORDER BY name`);
 
       const find = (name: string) =>

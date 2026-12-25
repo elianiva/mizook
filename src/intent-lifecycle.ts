@@ -14,20 +14,16 @@ export const IntentEvents = Machine.events({
   Cancel: {},
   Expire: {},
   /** The intent was edited. The facts are those of the edited intent. */
-  Edit: { fireCount: Schema.Finite, maxFires: Schema.Finite, isPastExpiry: Schema.Boolean },
+  Edit: { fireCount: Schema.Finite, maxFires: Schema.Finite },
 });
 
 const IntentMachine = Machine.make({ id: "Intent", root: States, events: IntentEvents }).handle({
   initial: { target: "Armed" },
   on: {
     Edit: {
-      branches: [{ target: "Done" }, { target: "Expired" }, { target: "Armed" }],
+      branches: [{ target: "Done" }, { target: "Armed" }],
       resolve: ({ event, select }) =>
-        event.fireCount >= event.maxFires
-          ? select.target("Done")
-          : event.isPastExpiry
-            ? select.target("Expired")
-            : select.target("Armed"),
+        event.fireCount >= event.maxFires ? select.target("Done") : select.target("Armed"),
     },
   },
   states: {

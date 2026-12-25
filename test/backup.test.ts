@@ -191,11 +191,7 @@ property(
             if (s.pinned) yield* skills.pin(s.name);
           }
           for (const i of contents.intents) {
-            yield* intents.create(i.description, i.triggers, {
-              expiresAt: Date.now() + i.expiresIn,
-              cooldownMs: i.cooldown,
-              maxFires: i.maxFires,
-            });
+            yield* intents.create({ ...i, expires: Date.now() + i.expiresIn });
           }
           for (const p of contents.policies) yield* policies.add(p.match, p.decision);
           for (const a of contents.artifacts) {

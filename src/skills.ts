@@ -58,7 +58,8 @@ const toSkill = (row: typeof Row.Type): Skill => ({
   pinned: row.pinned === 1,
 });
 
-const SELECT = `SELECT name, description, body, created, updated, used_at, use_count, pinned FROM app_skills`;
+const COLUMNS = `name, description, body, created, updated, used_at, use_count, pinned`;
+const SELECT = `SELECT ${COLUMNS} FROM app_skills`;
 
 export class Skills extends Context.Service<
   Skills,
@@ -91,12 +92,20 @@ export class Skills extends Context.Service<
              pinned INTEGER NOT NULL DEFAULT 0)`,
       ]);
 
-      const selectRows = sql.rows(Row);
-      const query = (operation: string, text: string, ...params: unknown[]) =>
-        selectRows(operation, text, ...params).pipe(Effect.map((found) => found.map(toSkill)));
+      const query = sql.rows(Row, toSkill);
 
       const one = (operation: string, name: string) =>
         query(operation, `${SELECT} WHERE name = ?`, name).pipe(Effect.map((rows) => rows[0]));
+
+      const setPinned = (name: string, pinned: boolean) =>
+        sql
+          .exec(
+            "pin skill",
+            `UPDATE app_skills SET pinned = ? WHERE name = ?`,
+            pinned ? 1 : 0,
+            name,
+          )
+          .pipe(Effect.asVoid);
 
       return Skills.of({
         list: query("list skills", `${SELECT} ORDER BY name`),
@@ -112,7 +121,7 @@ export class Skills extends Context.Service<
                  ON CONFLICT (name) DO UPDATE SET
                    description = excluded.description, body = excluded.body,
                    updated = excluded.updated
-                 RETURNING name, description, body, created, updated, used_at, use_count, pinned`,
+                 RETURNING ${COLUMNS}`,
               skill.name,
               skill.description,
               skill.body,
@@ -142,19 +151,8 @@ export class Skills extends Context.Service<
               name,
             )
             .pipe(Effect.asVoid),
-        pin: (name) =>
-          sql
-            .exec("pin skill", `UPDATE app_skills SET pinned = 1 WHERE name = ?`, name)
-            .pipe(Effect.asVoid),
-        setPinned: (name, pinned) =>
-          sql
-            .exec(
-              "pin skill",
-              `UPDATE app_skills SET pinned = ? WHERE name = ?`,
-              pinned ? 1 : 0,
-              name,
-            )
-            .pipe(Effect.asVoid),
+        pin: (name) => setPinned(name, true),
+        setPinned,
         index: sql.exec<{ name: string; description: string }>(
           "skill index",
           `SELECT name, description FROM app_skills ORDER BY name`,

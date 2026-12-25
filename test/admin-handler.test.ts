@@ -143,7 +143,6 @@ const world = (
     action: { kind: "turn", agent: a.agent, place: "", prompt: `p${a.id}` },
     nextAt: a.nextAt,
     active: a.active,
-    lastHash: undefined,
   }));
   return {
     ACCESS_TEAM_DOMAIN: TEAM,

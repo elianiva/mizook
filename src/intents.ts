@@ -27,12 +27,6 @@ export interface Intent {
   readonly state: IntentState;
 }
 
-export interface IntentOptions {
-  readonly expiresAt: number;
-  readonly cooldownMs: number;
-  readonly maxFires: number;
-}
-
 interface IntentInput {
   readonly description: string;
   readonly triggers: ReadonlyArray<string>;
@@ -105,7 +99,8 @@ const toIntent = (row: typeof Row.Type): Intent => ({
   state: row.state,
 });
 
-const SELECT = `SELECT id, description, triggers, created, expires, cooldown, max_fires, fire_count, last_fired, state FROM app_intents`;
+const COLUMNS = `id, description, triggers, created, expires, cooldown, max_fires, fire_count, last_fired, state`;
+const SELECT = `SELECT ${COLUMNS} FROM app_intents`;
 
 const normalize = (text: string) => text.normalize("NFC").toLowerCase();
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -124,11 +119,7 @@ export class Intents extends Context.Service<
   Intents,
   {
     /** Arms an intent. Refuses blank or overlong text, a past expiry and out-of-range counts. */
-    create(
-      description: string,
-      triggers: ReadonlyArray<string>,
-      options: IntentOptions,
-    ): Effect.Effect<Intent, StateError | InvalidInput>;
+    create(input: IntentInput): Effect.Effect<Intent, StateError | InvalidInput>;
     readonly list: Effect.Effect<ReadonlyArray<Intent>, StateError>;
     /** Replaces an intent's fields, with the same rules as `create`; undefined when there is none. */
     update(
@@ -153,9 +144,7 @@ export class Intents extends Context.Service<
              state TEXT NOT NULL DEFAULT 'armed')`,
       ]);
 
-      const selectRows = sql.rows(Row);
-      const query = (operation: string, text: string, ...params: unknown[]) =>
-        selectRows(operation, text, ...params).pipe(Effect.map((found) => found.map(toIntent)));
+      const query = sql.rows(Row, toIntent);
 
       const one = (operation: string, text: string, ...params: unknown[]) =>
         query(operation, text, ...params).pipe(Effect.map((rows) => rows[0]));
@@ -164,23 +153,16 @@ export class Intents extends Context.Service<
         sql.exec("set intent state", `UPDATE app_intents SET state = ? WHERE id = ?`, state, id);
 
       return Intents.of({
-        create: (description, triggers, options) =>
+        create: (given) =>
           Effect.gen(function* () {
-            const input = yield* checkIntent({
-              description,
-              triggers,
-              expires: options.expiresAt,
-              cooldown: options.cooldownMs,
-              maxFires: options.maxFires,
-            });
+            const input = yield* checkIntent(given);
             const now = Date.now();
             const made = yield* one(
               "create intent",
               `INSERT INTO app_intents
                    (description, triggers, created, expires, cooldown, max_fires)
                  VALUES (?, ?, ?, ?, ?, ?)
-                 RETURNING id, description, triggers, created, expires, cooldown,
-                   max_fires, fire_count, last_fired, state`,
+                 RETURNING ${COLUMNS}`,
               input.description,
               JSON.stringify(input.triggers),
               now,
@@ -201,7 +183,6 @@ export class Intents extends Context.Service<
               IntentEvents.Edit({
                 fireCount: current.fireCount,
                 maxFires: input.maxFires,
-                isPastExpiry: input.expires < Date.now(),
               }),
             );
             return yield* one(
@@ -209,8 +190,7 @@ export class Intents extends Context.Service<
               `UPDATE app_intents
                  SET description = ?, triggers = ?, expires = ?, cooldown = ?, max_fires = ?, state = ?
                  WHERE id = ?
-                 RETURNING id, description, triggers, created, expires, cooldown,
-                   max_fires, fire_count, last_fired, state`,
+                 RETURNING ${COLUMNS}`,
               input.description,
               JSON.stringify(input.triggers),
               input.expires,
@@ -227,8 +207,7 @@ export class Intents extends Context.Service<
                  (description, triggers, created, expires, cooldown, max_fires,
                   fire_count, last_fired, state)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-               RETURNING id, description, triggers, created, expires, cooldown,
-                 max_fires, fire_count, last_fired, state`,
+               RETURNING ${COLUMNS}`,
             input.description,
             JSON.stringify(input.triggers),
             input.created,

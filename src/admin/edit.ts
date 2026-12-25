@@ -62,11 +62,7 @@ const intent = (input: IntentInput) =>
       maxFires: input.maxFires ?? Number.NaN,
     };
     if (input.id === undefined) {
-      const made = yield* intents.create(changes.description, changes.triggers, {
-        expiresAt: changes.expires,
-        cooldownMs: changes.cooldown,
-        maxFires: changes.maxFires,
-      });
+      const made = yield* intents.create(changes);
       return said(`Standing intent #${made.id} armed.`);
     }
     if (!wholeId(input.id)) return refused("Choose an intent to save.");

@@ -63,9 +63,7 @@ export class Approvals extends Context.Service<
              match TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
              place TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '')`,
       ]);
-      const selectRows = sql.rows(Row);
-      const query = (operation: string, text: string, ...params: unknown[]) =>
-        selectRows(operation, text, ...params).pipe(Effect.map((found) => found.map(toApproval)));
+      const query = sql.rows(Row, toApproval);
       const unposted = (place: string) =>
         Effect.suspend(() =>
           query(

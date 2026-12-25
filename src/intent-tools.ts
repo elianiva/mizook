@@ -57,9 +57,11 @@ export const intentTools = [
         switch (a.action) {
           case "create": {
             const days = a.days ?? 90;
-            const made = yield* intents.create(a.description ?? "", a.triggers ?? [], {
-              expiresAt: Date.now() + days * 86_400_000,
-              cooldownMs: (a.cooldown_hours ?? 24) * 3_600_000,
+            const made = yield* intents.create({
+              description: a.description ?? "",
+              triggers: a.triggers ?? [],
+              expires: Date.now() + days * 86_400_000,
+              cooldown: (a.cooldown_hours ?? 24) * 3_600_000,
               maxFires: a.max_fires ?? 3,
             });
             return `Standing intent #${made.id} armed for: ${made.triggers.join(", ")}.`;

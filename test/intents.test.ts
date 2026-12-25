@@ -139,9 +139,11 @@ property(
               const expires = clock + s.expiresInHours * HOUR;
               const accepted = acceptable(s.description, s.triggers, expires);
               const exit = yield* Effect.exit(
-                intents.create(s.description, s.triggers, {
-                  expiresAt: expires,
-                  cooldownMs: s.cooldownHours * HOUR,
+                intents.create({
+                  description: s.description,
+                  triggers: s.triggers,
+                  expires,
+                  cooldown: s.cooldownHours * HOUR,
                   maxFires: s.maxFires,
                 }),
               );
@@ -288,9 +290,11 @@ property(
       Effect.gen(function* () {
         const intents = yield* Intents;
         const now = Date.now();
-        const made = yield* intents.create("Stored by hand.", ["placeholder"], {
-          expiresAt: now + HOUR,
-          cooldownMs: 0,
+        const made = yield* intents.create({
+          description: "Stored by hand.",
+          triggers: ["placeholder"],
+          expires: now + HOUR,
+          cooldown: 0,
           maxFires: 1,
         });
         const stored = pretty ? JSON.stringify(triggers, null, 2) : JSON.stringify(triggers);
@@ -317,8 +321,13 @@ property(
       Effect.gen(function* () {
         const intents = yield* Intents;
         const now = Date.now();
-        const options = { expiresAt: now + HOUR, cooldownMs: 0, maxFires: 1 };
-        const corrupted = yield* intents.create("Stored by hand.", ["placeholder"], options);
+        const corrupted = yield* intents.create({
+          description: "Stored by hand.",
+          triggers: ["placeholder"],
+          expires: now + HOUR,
+          cooldown: 0,
+          maxFires: 1,
+        });
         db.prepare("UPDATE app_intents SET triggers = ? WHERE id = ?").run(stored, corrupted.id);
         yield* intents.restore({
           description: "Restored with no triggers.",

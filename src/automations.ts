@@ -19,7 +19,6 @@ export interface Automation {
   readonly action: Action;
   readonly nextAt: EpochMsOrNever;
   readonly active: boolean;
-  readonly lastHash: string | undefined;
 }
 
 const Row = Schema.Struct({
@@ -28,7 +27,6 @@ const Row = Schema.Struct({
   action: ActionJson,
   next_at: Schema.Finite,
   active: Schema.Finite,
-  last_hash: Schema.NullOr(Schema.String),
 });
 
 const toAutomation = (row: typeof Row.Type): Automation => ({
@@ -37,8 +35,9 @@ const toAutomation = (row: typeof Row.Type): Automation => ({
   action: row.action,
   nextAt: row.next_at,
   active: row.active === 1,
-  lastHash: row.last_hash ?? undefined,
 });
+
+const COLUMNS = `id, spec, action, next_at, active`;
 
 const HOUR = 3_600_000;
 
@@ -52,7 +51,6 @@ export class Automations extends Context.Service<
       action: Action,
       now: Date,
     ): Effect.Effect<Automation, ScheduleError | StateError>;
-    readonly list: Effect.Effect<ReadonlyArray<Automation>, StateError>;
     readonly all: Effect.Effect<ReadonlyArray<Automation>, StateError>;
     get(id: number): Effect.Effect<Automation | undefined, StateError>;
     cancel(id: number): Effect.Effect<boolean, StateError>;
@@ -84,19 +82,17 @@ export class Automations extends Context.Service<
 
         const oneWakeAtATime = (yield* Semaphore.make(1)).withPermits(1);
 
-        const selectRows = sql.rows(Row);
-        const query = (operation: string, text: string, ...params: unknown[]) =>
-          selectRows(operation, text, ...params).pipe(
-            Effect.map((found) => found.map(toAutomation)),
-          );
-        const all = query(
-          "all automations",
-          `SELECT id, spec, action, next_at, active, last_hash FROM app_automations ORDER BY id`,
-        );
+        const query = sql.rows(Row, toAutomation);
+        const all = query("all automations", `SELECT ${COLUMNS} FROM app_automations ORDER BY id`);
         const active = query(
           "active automations",
-          `SELECT id, spec, action, next_at, active, last_hash FROM app_automations WHERE active = 1 ORDER BY next_at, id`,
+          `SELECT ${COLUMNS} FROM app_automations WHERE active = 1 ORDER BY next_at, id`,
         );
+
+        const get = (id: number) =>
+          query("get automation", `SELECT ${COLUMNS} FROM app_automations WHERE id = ?`, id).pipe(
+            Effect.map((rows) => rows[0]),
+          );
 
         return Automations.of({
           create: (spec, action, now) =>
@@ -105,7 +101,7 @@ export class Automations extends Context.Service<
               const [made] = yield* query(
                 "create automation",
                 `INSERT INTO app_automations (spec, action, next_at, created) VALUES (?, ?, ?, ?)
-                 RETURNING id, spec, action, next_at, active, last_hash`,
+                 RETURNING ${COLUMNS}`,
                 yield* Schema.encodeEffect(SpecJson)(spec).pipe(
                   Effect.mapError((cause) => new StateError({ operation: "encode spec", cause })),
                 ),
@@ -118,14 +114,8 @@ export class Automations extends Context.Service<
               yield* arm(at);
               return made!;
             }),
-          list: active,
           all,
-          get: (id) =>
-            query(
-              "get automation",
-              `SELECT id, spec, action, next_at, active, last_hash FROM app_automations WHERE id = ?`,
-              id,
-            ).pipe(Effect.map((rows) => rows[0])),
+          get,
           cancel: (id) =>
             sql
               .exec(
@@ -144,11 +134,7 @@ export class Automations extends Context.Service<
               .pipe(Effect.map((rows) => rows.length > 0)),
           resume: (id, now) =>
             Effect.gen(function* () {
-              const found = yield* query(
-                "resume automation",
-                `SELECT id, spec, action, next_at, active, last_hash FROM app_automations WHERE id = ?`,
-                id,
-              ).pipe(Effect.map((rows) => rows[0]));
+              const found = yield* get(id);
               if (!found) return false;
               const next = yield* nextFire(found.spec, now);
               if (!next) {

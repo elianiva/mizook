@@ -30,14 +30,15 @@ export class Sql extends Context.Service<
       text: string,
       ...params: unknown[]
     ): Effect.Effect<ReadonlyArray<T>, StateError>;
-    /** Runs one statement and decodes each row. */
-    rows<S extends Schema.Decoder<unknown>>(
+    /** Runs one statement, decodes each row and maps it with `toValue` when given. */
+    rows<S extends Schema.Decoder<unknown>, A = S["Type"]>(
       row: S,
+      toValue?: (row: S["Type"]) => A,
     ): (
       operation: string,
       text: string,
       ...params: unknown[]
-    ) => Effect.Effect<ReadonlyArray<S["Type"]>, StateError>;
+    ) => Effect.Effect<ReadonlyArray<A>, StateError>;
     /**
      * Runs the steps of one named migration that have not run yet, in order, recording each in
      * `_migrations`. Steps are only ever appended: never edit or remove one that has shipped.
@@ -60,10 +61,14 @@ export class Sql extends Context.Service<
           });
 
         const rows =
-          <S extends Schema.Decoder<unknown>>(row: S) =>
+          <S extends Schema.Decoder<unknown>, A = S["Type"]>(
+            row: S,
+            toValue: (row: S["Type"]) => A = (found) => found as A,
+          ) =>
           (operation: string, text: string, ...params: unknown[]) =>
             exec(operation, text, ...params).pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(row))),
+              Effect.map((found) => found.map((value) => toValue(value))),
               Effect.catchTag("SchemaError", (cause) =>
                 Effect.fail(new StateError({ operation, cause })),
               ),

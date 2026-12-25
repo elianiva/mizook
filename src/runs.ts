@@ -37,7 +37,8 @@ const toRun = (row: typeof Row.Type): Run => ({
   error: row.error ?? undefined,
 });
 
-const SELECT = `SELECT id, automation_id, started, finished, status, output, error FROM app_runs`;
+const COLUMNS = `id, automation_id, started, finished, status, output, error`;
+const SELECT = `SELECT ${COLUMNS} FROM app_runs`;
 
 export class Runs extends Context.Service<
   Runs,
@@ -72,16 +73,14 @@ export class Runs extends Context.Service<
         Date.now() - RUN_RETENTION_MS,
       );
 
-      const selectRows = sql.rows(Row);
-      const query = (operation: string, text: string, ...params: unknown[]) =>
-        selectRows(operation, text, ...params).pipe(Effect.map((found) => found.map(toRun)));
+      const query = sql.rows(Row, toRun);
 
       return Runs.of({
         start: (automationId) =>
           query(
             "start run",
             `INSERT INTO app_runs (automation_id, started, status) VALUES (?, ?, 'running')
-               RETURNING id, automation_id, started, finished, status, output, error`,
+               RETURNING ${COLUMNS}`,
             automationId,
             Date.now(),
           ).pipe(Effect.map((rows) => rows[0]!.id)),

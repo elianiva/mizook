@@ -32,12 +32,6 @@ const Row = Schema.Struct({
   decision: Schema.Literals(["allow", "ask", "deny"]),
 });
 
-const toPolicy = (row: typeof Row.Type): Policy => ({
-  id: row.id,
-  match: row.match,
-  decision: row.decision,
-});
-
 export class Policies extends Context.Service<
   Policies,
   {
@@ -65,9 +59,7 @@ export class Policies extends Context.Service<
              UNIQUE (match, decision))`,
       ]);
 
-      const selectRows = sql.rows(Row);
-      const query = (operation: string, text: string, ...params: unknown[]) =>
-        selectRows(operation, text, ...params).pipe(Effect.map((found) => found.map(toPolicy)));
+      const query = sql.rows(Row);
 
       const list = query(
         "list policies",

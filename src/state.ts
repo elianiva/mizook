@@ -117,6 +117,19 @@ export class State extends Context.Service<
       const turnRows = sql.rows(Row);
       yield* sql.migrate("state", STATE_MIGRATION);
 
+      const deleteMeta = (key: string) =>
+        sql.exec("deleteMeta", `DELETE FROM app_meta WHERE key = ?`, key).pipe(Effect.asVoid);
+      const setMeta = (key: string, value: string) =>
+        sql
+          .exec(
+            "setMeta",
+            `INSERT INTO app_meta (key, value) VALUES (?, ?)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+            key,
+            value,
+          )
+          .pipe(Effect.asVoid);
+
       return State.of({
         turn: (chatId) =>
           turnRows("turn", `SELECT * FROM app_turns WHERE chat_id = ?`, chatId).pipe(
@@ -149,23 +162,16 @@ export class State extends Context.Service<
             .exec("deleteTurn", `DELETE FROM app_turns WHERE chat_id = ?`, chatId)
             .pipe(Effect.asVoid),
         thread: (place) =>
-          sql
-            .rows(Schema.Struct({ role: Schema.String, text: Schema.String }))(
-              "thread",
-              `SELECT role, text FROM (
+          sql.rows(
+            Schema.Struct({ role: Schema.Literals(["user", "agent"]), text: Schema.String }),
+          )(
+            "thread",
+            `SELECT role, text FROM (
                  SELECT id, role, text FROM app_thread WHERE place = ? ORDER BY id DESC LIMIT ?
                ) ORDER BY id ASC`,
-              place,
-              THREAD_LINES_KEPT,
-            )
-            .pipe(
-              Effect.map((found) =>
-                found.map((r) => ({
-                  role: r.role === "agent" ? ("agent" as const) : ("user" as const),
-                  text: r.text,
-                })),
-              ),
-            ),
+            place,
+            THREAD_LINES_KEPT,
+          ),
         say: (place, role, text) =>
           Effect.gen(function* () {
             yield* sql.exec(
@@ -188,35 +194,14 @@ export class State extends Context.Service<
           sql
             .exec<{ value: string }>("meta", `SELECT value FROM app_meta WHERE key = ?`, key)
             .pipe(Effect.map((rows) => rows[0]?.value)),
-        deleteMeta: (key) =>
-          sql.exec("deleteMeta", `DELETE FROM app_meta WHERE key = ?`, key).pipe(Effect.asVoid),
-        setMeta: (key, value) =>
-          sql
-            .exec(
-              "setMeta",
-              `INSERT INTO app_meta (key, value) VALUES (?, ?)
-               ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-              key,
-              value,
-            )
-            .pipe(Effect.asVoid),
+        deleteMeta,
+        setMeta,
         settings: readSettings.pipe(Effect.provideService(Sql, sql)),
         setSetting: (key, value) => {
-          if (value === undefined)
-            return sql
-              .exec("clear setting", `DELETE FROM app_meta WHERE key = ?`, `setting:${key}`)
-              .pipe(Effect.asVoid);
+          if (value === undefined) return deleteMeta(`setting:${key}`);
           const reason = settingRefusal(key, value);
           if (reason !== undefined) return Effect.fail(new InvalidInput({ reason }));
-          return sql
-            .exec(
-              "save setting",
-              `INSERT INTO app_meta (key, value) VALUES (?, ?)
-               ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-              `setting:${key}`,
-              value,
-            )
-            .pipe(Effect.asVoid);
+          return setMeta(`setting:${key}`, value);
         },
         audit: (who, action, target, ok) =>
           Effect.gen(function* () {
