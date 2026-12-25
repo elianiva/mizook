@@ -9,7 +9,6 @@ import * as Socket from "effect/socket/Socket";
 
 export const SyncView = Schema.Struct({
   state: Schema.Option(ChatState),
-  connection: Schema.Literals(["idle", "connecting", "live", "recovering", "parked", "closed"]),
   saved: Schema.Boolean,
   error: Schema.Option(Schema.String),
 });
@@ -39,7 +38,7 @@ const readStored = Effect.try(() => localStorage.getItem(storageKey)).pipe(
 const remember = (value: string) =>
   Effect.try(() => localStorage.setItem(storageKey, value)).pipe(Effect.ignore);
 
-const actorIdEffect = Effect.gen(function* () {
+const actorId = Effect.gen(function* () {
   const encoded = document.cookie
     .split("; ")
     .find((part) => part.startsWith(`${storageKey}=`))
@@ -59,12 +58,8 @@ const actorIdEffect = Effect.gen(function* () {
   );
 });
 
-const actorId = (): string =>
-  typeof document === "undefined" ? "web" : Effect.runSync(actorIdEffect);
-
 const toView = (replica: Client.State<typeof WebChat.spec>): SyncView => ({
   state: Option.fromNullishOr(replica.value?.source),
-  connection: replica.connection,
   saved: replica.value !== undefined && replica.connection !== "live",
   // The client reconnects by itself while it is recovering; its error matters
   // only once it stops trying.
@@ -81,7 +76,7 @@ export const layer = Layer.effect(
       origin: window.location.origin,
       id: WebChatSource,
     }).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal));
-    const actor = Layer.succeed(CurrentActor, CurrentActor.of({ actorId: actorId() }));
+    const actor = Layer.succeed(CurrentActor, CurrentActor.of({ actorId: yield* actorId }));
     const persistence = IndexedDb.layer({ namespace: "mizook-web-chat" }).pipe(
       Layer.provide(actor),
     );

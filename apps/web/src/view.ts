@@ -1,5 +1,4 @@
 import { Array, Option, Predicate } from "effect";
-import { AsyncData } from "foldkit";
 import type { Document, Html, HtmlBuilder } from "foldkit/html";
 import type { Attribute } from "foldkit/html";
 import type { GlyphName } from "@mizook/design/icons";
@@ -31,15 +30,16 @@ import { Message } from "./message.ts";
 import type { Model } from "./model.ts";
 import { AppRoute, routeThread } from "./route.ts";
 import { ui } from "./ui.ts";
+import { activeSummary } from "./update.ts";
 import { type Block, type Segment, segmentsOf } from "./generative.ts";
 import { FollowLatest } from "./follow-latest.ts";
 import { StreamMarkdown } from "./stream-markdown.ts";
 
 type H = HtmlBuilder<Message>;
 
-const configOf = (model: Model): PartsConfig<Message> => ({
+const config: PartsConfig<Message> = {
   toMessage: (message: UiMessage) => Message.GotUiMessage({ message }),
-});
+};
 
 type Tone = "primary" | "line" | "ghost" | "danger";
 
@@ -79,19 +79,12 @@ const labelButton = (
     [icon(h, glyph, 16), label],
   );
 
-const summaryOf = (model: Model): Option.Option<ThreadSummary> =>
-  Option.flatMap(routeThread(model.route), (threadId) =>
-    Option.flatMap(model.chat, (chat) =>
-      Option.fromNullishOr(chat.threads.find((thread) => thread.id === threadId)),
-    ),
-  );
-
 const agentNameOf = (model: Model): string =>
-  Option.match(summaryOf(model), {
+  Option.match(activeSummary(model), {
     onNone: () =>
-      Option.match(AsyncData.getData(model.bootstrap), {
+      Option.match(model.chat, {
         onNone: () => "Web",
-        onSome: (data) => data.defaultAgent.name,
+        onSome: (chat) => chat.defaultAgent.name,
       }),
     onSome: (thread) => thread.agent.name,
   });
@@ -106,7 +99,7 @@ const headerTitle = (model: Model): string =>
   AppRoute.match<string>(model.route, {
     Home: () => "New thread",
     Thread: () =>
-      Option.match(summaryOf(model), {
+      Option.match(activeSummary(model), {
         onNone: () => "Thread",
         onSome: (thread) => thread.title,
       }),
@@ -169,18 +162,13 @@ const threadGroups = (
 };
 
 const sidebarBody = (model: Model, h: H, inDrawer: boolean): Html => {
-  const threads = AsyncData.matchData(model.bootstrap, {
-    onEmpty: () => h.nav([h.Class(ui.threads), h.AriaLabel("Threads")], []),
-    onFailure: (error) =>
-      h.div([h.Class(ui.threads)], [h.div([h.Class(ui.sideError)], [icon(h, "alert", 16), error])]),
-    onData: (data) => {
-      const webDefault = data.agents.find((agent) => agent.isWebDefault)?.slug ?? "web";
-      return h.nav(
-        [h.Class(ui.threads), h.AriaLabel("Threads")],
-        data.threads.length === 0
-          ? [h.div([h.Class(ui.sideEmpty)], [icon(h, "thread", 28)])]
-          : threadGroups(model, h, data.threads, webDefault),
-      );
+  const threads = Option.match(model.chat, {
+    onNone: () => [],
+    onSome: (chat) => {
+      const listed = chat.threads.filter((thread) => !thread.archived);
+      return listed.length === 0
+        ? [h.div([h.Class(ui.sideEmpty)], [icon(h, "thread", 28)])]
+        : threadGroups(model, h, listed, chat.defaultAgent.slug);
     },
   });
   return h.div(
@@ -202,7 +190,7 @@ const sidebarBody = (model: Model, h: H, inDrawer: boolean): Html => {
           ),
         ],
       ),
-      threads,
+      h.nav([h.Class(ui.threads), h.AriaLabel("Threads")], threads),
       h.div(
         [h.Class(ui.sideFoot)],
         [
@@ -249,7 +237,7 @@ const noticeView = (model: Model, h: H): Html =>
 
 const savedText = (model: Model): string | undefined => {
   const hasData = Predicate.isTagged(model.route, "Home")
-    ? Option.isSome(AsyncData.getData(model.bootstrap))
+    ? Option.isSome(model.chat)
     : Predicate.isTagged(model.route, "Thread")
       ? Option.exists(model.live, (live) => live.loaded)
       : false;
@@ -271,18 +259,7 @@ const savedBar = (model: Model, h: H): Html => {
       h.span([h.Class(ui.spacer)], [text]),
       ...(model.offline
         ? []
-        : [
-            h.button(
-              [
-                h.Type("button"),
-                h.Class(button({ tone: "ghost", size: "iconSm" })),
-                h.AriaLabel("Retry"),
-                h.Title("Retry"),
-                h.OnClick(Message.ClickedRetry()),
-              ],
-              [icon(h, "refresh", 16)],
-            ),
-          ]),
+        : [iconButton(h, "refresh", "Retry", Message.ClickedRetry(), "ghost", [], "iconSm")]),
     ],
   );
 };
@@ -781,7 +758,7 @@ const threadMessages = (model: Model, live: ThreadLive, thread: ThreadSummary, h
   );
 };
 
-const agentPicker = (model: Model, h: H, config: PartsConfig<Message>): Html => {
+const agentPicker = (model: Model, h: H): Html => {
   const select = Select.parts(model.ui.agent, h, config);
   const value = model.ui.agent.value;
   return select.root(
@@ -840,36 +817,17 @@ const agentPicker = (model: Model, h: H, config: PartsConfig<Message>): Html => 
 };
 
 /** Home puts the input first: the hero, then the composer. */
-const homeView = (model: Model, h: H, config: PartsConfig<Message>, failure?: string): Html =>
+const homeView = (model: Model, h: H): Html =>
   h.section(
     [h.Class(ui.home)],
     [
       h.div(
         [h.Class(ui.homeInner)],
         [
-          h.h1(
-            [h.Class(ui.homeTitle)],
-            [
-              h.span([h.Class(ui.homeDot)], []),
-              failure === undefined ? "What are we doing?" : "Offline",
-            ],
-          ),
-          ...(failure === undefined
-            ? [
-                noticeView(model, h),
-                agentPicker(model, h, config),
-                composerBox(model, h, config, false),
-              ]
-            : [
-                h.div(
-                  [h.Class(ui.errorBox), h.Role("alert")],
-                  [
-                    icon(h, "alert", 18),
-                    h.span([h.Class(ui.spacer)], [failure]),
-                    iconButton(h, "refresh", "Retry", Message.ClickedRetry(), "line"),
-                  ],
-                ),
-              ]),
+          h.h1([h.Class(ui.homeTitle)], [h.span([h.Class(ui.homeDot)], []), "What are we doing?"]),
+          noticeView(model, h),
+          agentPicker(model, h),
+          composerBox(model, h, false),
         ],
       ),
     ],
@@ -877,7 +835,7 @@ const homeView = (model: Model, h: H, config: PartsConfig<Message>, failure?: st
 
 const bigState = (h: H, glyph: GlyphName, title: string, action?: Html): Html =>
   h.section(
-    [h.Class(ui.empty)],
+    [h.Class(ui.home)],
     [
       h.div(
         [h.Class(ui.emptyInner)],
@@ -891,7 +849,7 @@ const bigState = (h: H, glyph: GlyphName, title: string, action?: Html): Html =>
   );
 
 const threadContent = (model: Model, h: H): Html => {
-  const thread = summaryOf(model);
+  const thread = activeSummary(model);
   if (Option.isNone(thread))
     return Option.isSome(model.chat)
       ? bigState(
@@ -910,7 +868,7 @@ const threadContent = (model: Model, h: H): Html => {
   });
 };
 
-const composerBox = (model: Model, h: H, config: PartsConfig<Message>, running: boolean): Html => {
+const composerBox = (model: Model, h: H, running: boolean): Html => {
   const textarea = Textarea.parts(model.ui.composer, h, config);
   const empty = model.ui.composer.value.trim() === "";
   const uploading = model.attachments.some((image) => Option.isNone(image.uploaded));
@@ -979,7 +937,7 @@ const composerBox = (model: Model, h: H, config: PartsConfig<Message>, running: 
                 h.Type("file"),
                 h.Accept("image/png,image/jpeg,image/webp,image/gif,image/avif"),
                 h.Multiple(true),
-                h.Class(ui.fileInput),
+                h.Class(ui.srOnly),
                 h.OnFileChange((files) => Message.AddedImages({ files })),
               ]),
             ],
@@ -1034,7 +992,7 @@ const toastView = (model: Model, h: H): Html =>
       ),
   });
 
-const composer = (model: Model, h: H, config: PartsConfig<Message>): Html => {
+const composer = (model: Model, h: H): Html => {
   const running = Option.exists(model.live, isBusy);
   const approvals = Option.match(model.live, {
     onNone: (): ReadonlyArray<Approval> => [],
@@ -1049,7 +1007,7 @@ const composer = (model: Model, h: H, config: PartsConfig<Message>): Html => {
           noticeView(model, h),
           toastView(model, h),
           ...approvals.map((approval) => approvalView(h, approval)),
-          composerBox(model, h, config, running),
+          composerBox(model, h, running),
         ],
       ),
     ],
@@ -1077,10 +1035,10 @@ const menuItem = (
     [icon(h, glyph, 18), label],
   );
 
-const header = (model: Model, h: H, config: PartsConfig<Message>): Html => {
+const header = (model: Model, h: H): Html => {
   const drawer = Drawer.parts(model.ui.drawer, h, config);
-  const state = summaryOf(model);
-  const hasThread = Predicate.isTagged(model.route, "Thread") && Option.isSome(state);
+  const state = activeSummary(model);
+  const hasThread = Option.isSome(state);
   const armed = Option.match(state, {
     onNone: () => false,
     onSome: (thread) => isArmed(model.armedArchive, thread.id),
@@ -1135,7 +1093,7 @@ const header = (model: Model, h: H, config: PartsConfig<Message>): Html => {
   );
 };
 
-const drawerLayer = (model: Model, h: H, config: PartsConfig<Message>): Html => {
+const drawerLayer = (model: Model, h: H): Html => {
   const drawer = Drawer.parts(model.ui.drawer, h, config);
   return h.div(
     [],
@@ -1167,7 +1125,7 @@ const drawerLayer = (model: Model, h: H, config: PartsConfig<Message>): Html => 
   );
 };
 
-const renameDialog = (model: Model, h: H, config: PartsConfig<Message>): Html => {
+const renameDialog = (model: Model, h: H): Html => {
   const dialog = Dialog.parts(model.ui.rename, h, config);
   const input = Input.parts(model.ui.renameInput, h, config);
   return h.div(
@@ -1200,14 +1158,9 @@ const renameDialog = (model: Model, h: H, config: PartsConfig<Message>): Html =>
 };
 
 export const view = (model: Model, h: H): Document => {
-  const config = configOf(model);
   const home = Predicate.isTagged(model.route, "Home");
   const content = home
-    ? AsyncData.matchData(model.bootstrap, {
-        onEmpty: () => homeView(model, h, config),
-        onFailure: (error) => homeView(model, h, config, error),
-        onData: () => homeView(model, h, config),
-      })
+    ? homeView(model, h)
     : Predicate.isTagged(model.route, "Thread")
       ? threadContent(model, h)
       : bigState(
@@ -1225,15 +1178,10 @@ export const view = (model: Model, h: H): Document => {
         sidebarBody(model, h, false),
         h.main(
           [h.Class(ui.main)],
-          [
-            header(model, h, config),
-            savedBar(model, h),
-            content,
-            ...(home ? [] : [composer(model, h, config)]),
-          ],
+          [header(model, h), savedBar(model, h), content, ...(home ? [] : [composer(model, h)])],
         ),
-        drawerLayer(model, h, config),
-        renameDialog(model, h, config),
+        drawerLayer(model, h),
+        renameDialog(model, h),
       ],
     ),
   };

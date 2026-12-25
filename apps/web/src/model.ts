@@ -1,30 +1,21 @@
 import { Schema } from "effect";
-import { AsyncData } from "foldkit";
-import { File as FileSchema } from "foldkit/file";
 import { Attachment, ChatState, ThreadLive } from "@mizook/chat-sync";
 import { Confirmation } from "@mizook/ui/confirmation";
 
 import { kit } from "./kit.ts";
 import { AppRoute } from "./route.ts";
 
-const BootstrapData = AsyncData.Schema(ChatState, Schema.String);
-
-/**
- * One image in the composer. `file` is there until the upload lands; an image
- * restored after a failed send has only the uploaded copy to show.
- */
+/** One image in the composer. `uploaded` arrives when its upload lands. */
 export const PendingImage = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   preview: Schema.String,
-  file: Schema.Option(FileSchema),
   uploaded: Schema.Option(Attachment),
 });
 export type PendingImage = typeof PendingImage.Type;
 
 export const Model = Schema.Struct({
   route: AppRoute,
-  bootstrap: BootstrapData.schema,
   chat: Schema.Option(ChatState),
   /** The open thread, live from the agent that answers in it. */
   live: Schema.Option(ThreadLive),

@@ -18,7 +18,7 @@ export const Message = defineMessageUnion({
 
   Synced: { view: SyncView },
   Refreshed: {},
-  FailedRefresh: { reason: Schema.String },
+  FailedRefresh: {},
   Recovered: {},
   FailedRecover: { reason: Schema.String },
 

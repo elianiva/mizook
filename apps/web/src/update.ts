@@ -1,4 +1,4 @@
-import { AsyncData, Command, Subscription, Update } from "foldkit";
+import { Command, Subscription, Update } from "foldkit";
 import { focus, scrollIntoViewAfterPaint, streamFromKeyBindings } from "foldkit/dom";
 import { File as FileSchema } from "foldkit/file";
 import { load, pushUrl, UrlRequest } from "foldkit/navigation";
@@ -65,12 +65,14 @@ const LoadExternal = Command.define("LoadExternal", {
 
 const describe = (error: unknown): string => {
   if (error instanceof Error && error.message !== "") return error.message;
-  if (typeof error === "object" && error !== null) {
-    if ("reason" in error && typeof error.reason === "string" && error.reason !== "")
-      return error.reason;
-    if ("message" in error && typeof error.message === "string" && error.message !== "")
-      return error.message;
-  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "reason" in error &&
+    typeof error.reason === "string" &&
+    error.reason !== ""
+  )
+    return error.reason;
   return "Something went wrong on my side.";
 };
 
@@ -174,9 +176,7 @@ const RefreshAll = Command.define("RefreshAll", {
     const command = yield* sync.submit(WebChat.actions.refresh, {});
     yield* command.awaitResult;
     return Message.Refreshed();
-  }).pipe(
-    Effect.catch((error) => Effect.succeed(Message.FailedRefresh({ reason: describe(error) }))),
-  ),
+  }).pipe(Effect.orElseSucceed(() => Message.FailedRefresh())),
 });
 
 const Recover = Command.define("Recover", {
@@ -278,7 +278,13 @@ const uiChange = (
 const clearComposer = (model: Model) => uiChange(model, "textarea", "composer", { value: "" });
 
 const forgetImage = (image: PendingImage): void => {
-  if (image.preview.startsWith("blob:")) URL.revokeObjectURL(image.preview);
+  URL.revokeObjectURL(image.preview);
+};
+
+const withoutImage = (model: Model, id: string): Model => {
+  const found = model.attachments.find((image) => image.id === id);
+  if (found !== undefined) forgetImage(found);
+  return { ...model, attachments: model.attachments.filter((image) => image.id !== id) };
 };
 
 /** Drops the composer's images and the preview URLs only they hold. */
@@ -301,7 +307,6 @@ const addImages = (model: Model, files: ReadonlyArray<File>) => {
       id: crypto.randomUUID(),
       name: file.name === "" ? "image" : file.name,
       preview: URL.createObjectURL(file),
-      file: Option.some(file),
       uploaded: Option.none(),
     } satisfies PendingImage,
   }));
@@ -353,54 +358,24 @@ const setAgent = (
 const setDrawer = (model: Model, open: boolean) => uiChange(model, "drawer", "drawer", { open });
 
 const openRename = (model: Model, threadId: string, title: string) => {
-  const opened = kit.update(
-    model.ui,
-    UiMessage.ChangedUiState({
-      component: "dialog",
-      key: "rename",
-      snapshot: { open: true },
-      reason: "open",
-    }),
-  );
-  const filled = kit.update(
-    opened.model,
-    UiMessage.ChangedUiState({
-      component: "input",
-      key: "rename-input",
-      snapshot: { value: title },
-      reason: "open",
-    }),
-  );
+  const opened = uiChange(model, "dialog", "rename", { open: true });
+  const filled = uiChange({ ...model, ui: opened.ui }, "input", "rename-input", { value: title });
   return {
-    ui: filled.model,
+    ui: filled.ui,
     renameThreadId: Option.some(threadId),
-    commands: [...uiCommands(opened.commands), ...uiCommands(filled.commands)],
+    commands: [...opened.commands, ...filled.commands],
   };
 };
 
-const closeRename = (model: Model) => {
-  const closed = uiChange(model, "dialog", "rename", { open: false });
-  return {
-    ui: closed.ui,
-    renameThreadId: Option.none<string>(),
-    commands: closed.commands,
-  };
-};
+const closeRename = (model: Model) => uiChange(model, "dialog", "rename", { open: false });
 
 const activeThread = (model: Model): Option.Option<string> => routeThread(model.route);
 
 const defaultAgent = (model: Model): string =>
-  Option.match(AsyncData.getData(model.bootstrap), {
+  Option.match(model.chat, {
     onNone: () => "",
-    onSome: (data) => model.ui.agent.value || data.defaultAgent.slug,
+    onSome: (chat) => model.ui.agent.value || chat.defaultAgent.slug,
   });
-
-/** The home view of the chat. Archived threads stay out of the sidebar. */
-const bootstrapOf = (chat: ChatState): ChatState => ({
-  agents: chat.agents,
-  threads: chat.threads.filter((thread) => !thread.archived),
-  defaultAgent: chat.defaultAgent,
-});
 
 export const activeSummary = (model: Model): Option.Option<ThreadSummary> =>
   Option.flatMap(activeThread(model), (threadId) =>
@@ -431,37 +406,46 @@ const ensureLive = (model: Model): Model => {
   };
 };
 
+/** Shows another route: its thread goes live, and the drawer closes. */
+const openRoute = (model: Model, route: AppRoute) => {
+  const next = ensureLive({
+    ...model,
+    route,
+    notice: Option.none(),
+    atBottom: true,
+    armedArchive: Confirmation.Resting(),
+  });
+  const drawer = setDrawer(next, false);
+  return { model: { ...next, ui: drawer.ui }, commands: drawer.commands };
+};
+
 const withLive = (model: Model, live: ThreadLive): Model => ({ ...model, live: Option.some(live) });
 
-const applyBootstrap = (model: Model, data: ChatState) => {
+/** Fills the agent picker from the chat, and keeps its choice while that agent exists. */
+const applyAgents = (model: Model, chat: ChatState) => {
   const current = Option.match(activeSummary(model), {
     onNone: () => model.ui.agent.value,
     onSome: (thread) => thread.agent.slug,
   });
-  const wanted = current === "" ? data.defaultAgent.slug : current;
-  const value = data.agents.some((agent) => agent.slug === wanted)
+  const wanted = current === "" ? chat.defaultAgent.slug : current;
+  const value = chat.agents.some((agent) => agent.slug === wanted)
     ? wanted
-    : data.defaultAgent.slug;
-  const items = data.agents.map((agent) => ({ value: agent.slug, label: agent.name }));
+    : chat.defaultAgent.slug;
+  const items = chat.agents.map((agent) => ({ value: agent.slug, label: agent.name }));
   const sameItems =
     model.ui.agent.items.length === items.length &&
     model.ui.agent.items.every(
       (item, index) => item.value === items[index]?.value && item.label === items[index]?.label,
     );
-  const next: Model = { ...model, bootstrap: AsyncData.Success({ data }) };
-  if (sameItems && model.ui.agent.value === value) return { model: next, commands: [] };
-  const agent = setAgent(next, items, value);
-  return {
-    model: { ...next, ui: agent.ui, bootstrap: AsyncData.Success({ data }) },
-    commands: agent.commands,
-  };
+  if (sameItems && model.ui.agent.value === value) return { model, commands: [] };
+  const agent = setAgent(model, items, value);
+  return { model: { ...model, ui: agent.ui }, commands: agent.commands };
 };
 
 export const init = (url: Url) => {
   const route = urlToAppRoute(url);
   const model = Model.make({
     route,
-    bootstrap: AsyncData.Idle(),
     chat: Option.none(),
     live: Option.none(),
     liveAgent: "",
@@ -478,9 +462,9 @@ export const init = (url: Url) => {
     dragging: false,
     notice: Option.none(),
     syncError: Option.none(),
-    offline: typeof navigator !== "undefined" && !navigator.onLine,
+    offline: !navigator.onLine,
     atBottom: true,
-    touch: typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches,
+    touch: window.matchMedia("(pointer: coarse)").matches,
     saved: false,
     armedArchive: Confirmation.Resting(),
     renameThreadId: Option.none(),
@@ -546,15 +530,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     ChangedUrl: ({ url }) => {
       const route = urlToAppRoute(url);
       if (Equal.equals(model.route, route)) return { model };
-      const next: Model = ensureLive({
-        ...model,
-        route,
-        notice: Option.none(),
-        atBottom: true,
-        armedArchive: Confirmation.Resting(),
-      });
-      const drawer = setDrawer(next, false);
-      return { model: { ...next, ui: drawer.ui }, commands: drawer.commands };
+      return openRoute(model, route);
     },
 
     CompletedNavigation: () => ({ model }),
@@ -568,21 +544,16 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       if (Option.isNone(view.state)) {
         return { model: { ...model, saved: false, syncError: view.error } };
       }
-      const chat = view.state.value;
-      const withChat = ensureLive({ ...model, chat: view.state });
-      const applied = applyBootstrap(withChat, bootstrapOf(chat));
+      const applied = applyAgents(ensureLive({ ...model, chat: view.state }), view.state.value);
       return {
-        model: {
-          ...applied.model,
-          chat: view.state,
-          saved: view.saved,
-          syncError: view.error,
-        },
-        commands: applied.commands ?? [],
+        model: { ...applied.model, saved: view.saved, syncError: view.error },
+        commands: applied.commands,
       };
     },
 
     Refreshed: () => ({ model }),
+    // Each return to the tab refreshes too, so a notice here would nag. `Recover`
+    // runs beside it and reports its own failure.
     FailedRefresh: () => ({ model }),
     Recovered: () => ({ model: { ...model, notice: Option.none() } }),
     FailedRecover: ({ reason }) => ({ model: withNotice(model, reason) }),
@@ -591,16 +562,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       const added = addImages(model, files);
       return { model: added.model, commands: added.commands };
     },
-    RemovedImage: ({ id }) => {
-      const found = model.attachments.find((image) => image.id === id);
-      if (found !== undefined) forgetImage(found);
-      return {
-        model: {
-          ...model,
-          attachments: model.attachments.filter((image) => image.id !== id),
-        },
-      };
-    },
+    RemovedImage: ({ id }) => ({ model: withoutImage(model, id) }),
     UploadedImage: ({ id, attachment }) => ({
       model: {
         ...model,
@@ -609,19 +571,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         ),
       },
     }),
-    FailedImage: ({ id, reason }) => {
-      const found = model.attachments.find((image) => image.id === id);
-      if (found !== undefined) forgetImage(found);
-      return {
-        model: withNotice(
-          {
-            ...model,
-            attachments: model.attachments.filter((image) => image.id !== id),
-          },
-          reason,
-        ),
-      };
-    },
+    FailedImage: ({ id, reason }) => ({ model: withNotice(withoutImage(model, id), reason) }),
     DraggedImagesOver: () => ({ model: { ...model, dragging: true } }),
     DraggedImagesAway: () => ({ model: { ...model, dragging: false } }),
 
@@ -688,19 +638,12 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 
     ClickedThread: ({ id }) => {
       const route = AppRoute.Thread({ threadId: id });
-      const next: Model = ensureLive({
-        ...model,
-        route,
-        notice: Option.none(),
-        atBottom: true,
-        armedArchive: Confirmation.Resting(),
-      });
-      const drawer = setDrawer(next, false);
+      const opened = openRoute(model, route);
       return {
-        model: { ...next, ui: drawer.ui },
+        model: opened.model,
         commands: [
           NavigateInternal({ url: routeHref(route) }),
-          ...drawer.commands,
+          ...opened.commands,
           ScrollToBottom(),
           FocusComposer({ always: false }),
         ],
@@ -763,7 +706,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       });
       // The bubble and the answer's place show at once; the socket catches up.
       const live = sendLocally(current, { requestId, text, at: Date.now(), ...attachments });
-      const cleared = clearComposer({ ...model, notice: Option.none() });
+      const cleared = clearComposer(model);
       const writing = clearAttachments({
         ...model,
         ui: cleared.ui,

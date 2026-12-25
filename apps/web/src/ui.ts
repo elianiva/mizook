@@ -145,14 +145,6 @@ export const ui = {
     whiteSpace: "nowrap",
   }),
   threadAgent: css({ textStyle: "meta", marginRight: "6px", color: "accent", fontSize: "11px" }),
-  sideError: css({
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-    padding: "12px 20px",
-    color: "danger",
-    fontSize: "sm",
-  }),
   sideEmpty: css({
     display: "flex",
     justifyContent: "center",
@@ -768,16 +760,6 @@ export const ui = {
     height: "0.9em",
     backgroundColor: "accent",
   }),
-  empty: css({
-    flex: "1",
-    minHeight: 0,
-    overflowY: "auto",
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "center",
-    paddingInline: { base: "16px", md: "28px" },
-    paddingBlock: "32px",
-  }),
   emptyInner: css({
     ...container,
     maxWidth: "40rem",
@@ -876,7 +858,6 @@ export const ui = {
   }),
   composerDragging: css({
     borderColor: "accent",
-    backgroundColor: "bg",
   }),
   composerRow: css({
     display: "flex",
@@ -888,17 +869,6 @@ export const ui = {
     position: "relative",
     cursor: "pointer",
     _focusWithin: { outline: "2px solid var(--colors-accent)", outlineOffset: "2px" },
-  }),
-  fileInput: css({
-    position: "absolute",
-    width: "1px",
-    height: "1px",
-    padding: 0,
-    margin: "-1px",
-    overflow: "hidden",
-    clip: "rect(0, 0, 0, 0)",
-    whiteSpace: "nowrap",
-    border: 0,
   }),
   attachments: css({
     display: "flex",
@@ -1062,17 +1032,6 @@ export const ui = {
     _placeholder: { color: "fgFaint" },
   }),
 
-  errorBox: css({
-    width: "100%",
-    display: "flex",
-    alignItems: "center",
-    gap: "10px",
-    padding: "4px 4px 4px 14px",
-    border: "1px solid {colors.danger}",
-    backgroundColor: "dangerSubtle",
-    color: "danger",
-    fontSize: "sm",
-  }),
   srOnly: css({
     position: "absolute",
     width: "1px",

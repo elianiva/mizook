@@ -43,7 +43,6 @@ const opened = (threadId: string): Model => {
   const url = Option.getOrThrow(fromString("https://mzk.test/c"));
   const view: SyncView = {
     state: Option.some(chat),
-    connection: "live",
     saved: false,
     error: Option.none(),
   };
