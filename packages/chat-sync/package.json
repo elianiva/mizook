@@ -4,9 +4,6 @@
   "private": true,
   "description": "The web chat source contract, reducers, and Effect RPC client definition.",
   "license": "GPL-3.0-only",
-  "files": [
-    "src"
-  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

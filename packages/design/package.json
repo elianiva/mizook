@@ -3,9 +3,6 @@
   "private": true,
   "description": "Mizook's Panda preset and shared visual tokens.",
   "license": "GPL-3.0-only",
-  "files": [
-    "src"
-  ],
   "type": "module",
   "exports": {
     "./preset": "./src/preset.ts",
@@ -19,8 +16,5 @@
   },
   "devDependencies": {
     "@pandacss/dev": "2.6.0"
-  },
-  "peerDependencies": {
-    "@pandacss/dev": "2.5.0"
   }
 }
