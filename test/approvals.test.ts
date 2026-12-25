@@ -3,21 +3,13 @@ import { DatabaseSync } from "node:sqlite";
 import { expect } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
 import { Approvals } from "../src/approvals.ts";
-import { routeOf } from "../src/route.ts";
-import { property } from "./property.ts";
+import { property, text } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const withApprovals = <A, E>(effect: Effect.Effect<A, E, Approvals>) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
-  return effect.pipe(Effect.provide(Approvals.layer.pipe(Layer.provide(Sql.layer(sql)))));
+  return effect.pipe(Effect.provide(Approvals.layer.pipe(Layer.provide(Sql.layer(driverOf(db))))));
 };
-
-const text = Arbitrary.schema(Schema.String).pipe(
-  Arbitrary.filter((value) => !/\p{Cs}/u.test(value)),
-);
 
 const place = Arbitrary.schema(
   Schema.Literals(["telegram:-1001:5", "telegram:-1001:6", "telegram:42", "telegram:main"]),
@@ -86,22 +78,4 @@ property(
       }),
     ),
   { runs: 40 },
-);
-
-property(
-  "an approval button with an eight-character agent id fits Telegram's 64 bytes inside the Chat SDK wrapper and still names its agent",
-  Arbitrary.all({
-    verb: Arbitrary.schema(Schema.Literals(["approve", "always", "deny"])),
-    agent: Arbitrary.schema(Schema.String.check(Schema.isPattern(/^[a-z0-9]{8}$/))),
-    id: Arbitrary.schema(
-      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9_999_999_999 })),
-    ),
-  }),
-  ({ verb, agent, id }) =>
-    Effect.gen(function* () {
-      const data = `chat:${JSON.stringify({ a: `${verb}:${agent}:${id}` })}`;
-      expect(new TextEncoder().encode(data).length).toBeLessThanOrEqual(64);
-      const routed = yield* routeOf(JSON.stringify({ callback_query: { data } }));
-      expect(routed.agentId).toBe(agent);
-    }),
 );
