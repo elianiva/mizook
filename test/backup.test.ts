@@ -1,40 +1,24 @@
 import { Store, sqliteStore } from "@mizook/memory";
-import { Arbitrary, ConfigProvider, Effect, Exit, Layer, Schema, Stream } from "effect";
+import { Arbitrary, Effect, Exit, Layer, Schema, Stream } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
-import { Sql, type SqlDriver } from "../src/sql.ts";
+import { Sql } from "../src/sql.ts";
 import { Artifacts } from "../src/artifacts.ts";
 import { Backup } from "../src/backup.ts";
 import { BlobError } from "../src/errors.ts";
 import { Blobs } from "../src/blobs.ts";
-import { Settings } from "../src/config.ts";
-import { fakeSelf } from "./fake-host.ts";
+import { fakeSelf, fakeSettings } from "./fake-host.ts";
 import { Intents } from "../src/intents.ts";
 import { Policies } from "../src/policies.ts";
 import { Skills } from "../src/skills.ts";
 import { State } from "../src/state.ts";
 import { tarEnd, tarEntry } from "../src/tar.ts";
-import { property } from "./property.ts";
-
-const settings = Settings.layer.pipe(
-  Layer.provide(
-    ConfigProvider.layer(
-      ConfigProvider.fromUnknown({
-        BOT_TOKEN: "x",
-        MIZOOK_WEBHOOK_SECRET: "x",
-        OPENCODE_API_KEY: "x",
-        PUBLIC_URL: "https://t.test",
-      }),
-    ),
-  ),
-);
+import { chars, int, oneOf, property, text } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const channel = (blobs: Layer.Layer<Blobs>) => {
   const db = new DatabaseSync(":memory:");
-  const sql: SqlDriver = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
+  const sql = driverOf(db);
   return Backup.layer.pipe(
     Layer.provideMerge(Artifacts.layer),
     Layer.provideMerge(Skills.layer),
@@ -44,7 +28,7 @@ const channel = (blobs: Layer.Layer<Blobs>) => {
     Layer.provideMerge(sqliteStore(sql)),
     Layer.provide(Sql.layer(sql)),
     Layer.provideMerge(blobs),
-    Layer.provide(settings),
+    Layer.provide(fakeSettings),
     Layer.provide(fakeSelf),
   );
 };
@@ -58,30 +42,8 @@ const storeContents = Effect.gen(function* () {
   };
 });
 
-const archiveBytes = Effect.flatMap(Backup, (backup) =>
-  Stream.runCollect(backup.archive).pipe(
-    Effect.map((chunks) => {
-      const whole = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-      let at = 0;
-      for (const chunk of chunks) {
-        whole.set(chunk, at);
-        at += chunk.length;
-      }
-      return whole;
-    }),
-  ),
-);
+const archiveBytes = Effect.flatMap(Backup, (backup) => Stream.mkUint8Array(backup.archive));
 
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-const oneOf = <const A extends ReadonlyArray<string | number>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
-const chars = (alphabet: string, minLength: number, maxLength: number) =>
-  Arbitrary.array(oneOf(alphabet.split("")), { minLength, maxLength }).pipe(
-    Arbitrary.map((cs) => cs.join("")),
-  );
-const survivesUtf8 = (s: string) => new TextDecoder().decode(new TextEncoder().encode(s)) === s;
-const text = Arbitrary.schema(Schema.String).pipe(Arbitrary.filter(survivesUtf8));
 /** Text a skill or intent accepts: not blank, nothing to trim, within every limit. */
 const words = chars("abc xyz", 0, 30).pipe(Arbitrary.map((inner) => `w${inner}w`));
 const distinctBy = <A>(items: ReadonlyArray<A>, key: (a: A) => string) =>

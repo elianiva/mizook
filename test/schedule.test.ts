@@ -2,7 +2,7 @@ import { Arbitrary, Effect, Exit, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { firstFire, nextFire as nextFireEffect, NEVER } from "../src/schedule.ts";
 import type { Spec } from "../src/schedule.ts";
-import { property } from "./property.ts";
+import { int, oneOf, property } from "./property.ts";
 
 const nextFire = (spec: Spec, after: Date) => Effect.runSync(nextFireEffect(spec, after));
 const reason = (spec: Spec, now: Date) => {
@@ -15,11 +15,6 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const FROM = Date.UTC(2026, 0, 1);
 const TO = Date.UTC(2030, 0, 1);
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-const oneOf = <const A extends ReadonlyArray<string | number>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
 
 const instant = Arbitrary.all({
   minute: int(FROM / MINUTE, TO / MINUTE),

@@ -7,14 +7,12 @@ import { ActionError } from "../src/errors.ts";
 import { Runner, Targets } from "../src/runner.ts";
 import { Runs } from "../src/runs.ts";
 import { Web } from "../src/search.ts";
-import { property } from "./property.ts";
+import { int, oneOf, property } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const setup = (options: { failTurn?: string } = {}) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
+  const sql = driverOf(db);
   const calls: Array<[string, ...Array<string | undefined>]> = [];
   const page = { text: "" };
   const targets = Targets.of({
@@ -55,10 +53,6 @@ const setup = (options: { failTurn?: string } = {}) => {
   return { run, calls, page, due };
 };
 
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-const oneOf = <const A extends ReadonlyArray<string>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
 const word = Arbitrary.array(oneOf(["a", "b", "z", "é", "日", " ", "\n", '"', "\\"]), {
   minLength: 1,
   maxLength: 20,
@@ -101,6 +95,13 @@ property(
   { runs: 25 },
 );
 
+const CALL_WITH_PAYLOAD = {
+  kind: "webhook",
+  url: "https://x.test/in",
+  method: "POST",
+  body: '{"msg":"{{payload}}"}',
+} as const;
+
 property(
   "a webhook call fires only a webhook trigger, and any payload reaches the outside call as valid escaped JSON",
   Arbitrary.all({
@@ -112,15 +113,7 @@ property(
     return run(
       Effect.gen(function* () {
         const runner = yield* Runner;
-        const hook = yield* runner.create(
-          { kind: "webhook" },
-          {
-            kind: "webhook",
-            url: "https://x.test/in",
-            method: "POST",
-            body: '{"msg":"{{payload}}"}',
-          },
-        );
+        const hook = yield* runner.create({ kind: "webhook" }, CALL_WITH_PAYLOAD);
         const cron = yield* runner.create(
           { kind: "cron", expr: "0 9 * * *", timezone: "UTC" },
           { kind: "post", agent: "a1", place: "", text: "morning" },
@@ -146,15 +139,7 @@ test("a webhook body keeps every dollar sequence and null in its payload", async
     run(
       Effect.gen(function* () {
         const runner = yield* Runner;
-        const hook = yield* runner.create(
-          { kind: "webhook" },
-          {
-            kind: "webhook",
-            url: "https://x.test/in",
-            method: "POST",
-            body: '{"msg":"{{payload}}"}',
-          },
-        );
+        const hook = yield* runner.create({ kind: "webhook" }, CALL_WITH_PAYLOAD);
         expect(yield* runner.hook(hook.id, payload)).toEqual({
           status: "succeeded",
           output: "200 ok",

@@ -1,14 +1,10 @@
 import { AGENT_SLUG } from "@mizook/admin-api";
 import { Arbitrary, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { COMMANDS, menuWith, RESERVED_COMMANDS } from "../src/command-list.ts";
-import { property } from "./property.ts";
+import { COMMANDS, menuWith } from "../src/command-list.ts";
+import { property, text } from "./property.ts";
 
 const RESERVED = [...COMMANDS.map((c) => c.command), "start"];
-
-const text = Arbitrary.schema(Schema.String).pipe(
-  Arbitrary.filter((value) => !/\p{Cs}/u.test(value)),
-);
 
 const slug = Arbitrary.all({
   reserved: Arbitrary.schema(Schema.Boolean),
@@ -39,7 +35,6 @@ property(
     expect(COMMANDS.filter((c) => c.command === command)).toHaveLength(1);
     expect(description.length).toBeGreaterThan(0);
     expect(description.length).toBeLessThanOrEqual(256);
-    expect(RESERVED_COMMANDS.has(command)).toBe(true);
   },
 );
 

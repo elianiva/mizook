@@ -3,20 +3,13 @@ import { DatabaseSync } from "node:sqlite";
 import { expect } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
 import { Skills } from "../src/skills.ts";
-import { property } from "./property.ts";
+import { property, text } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const withSkills = <A, E>(effect: Effect.Effect<A, E, Skills>) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
-  return effect.pipe(Effect.provide(Skills.layer.pipe(Layer.provide(Sql.layer(sql)))));
+  return effect.pipe(Effect.provide(Skills.layer.pipe(Layer.provide(Sql.layer(driverOf(db))))));
 };
-
-const text = Arbitrary.schema(Schema.String).pipe(
-  Arbitrary.filter((value) => !/\p{Cs}/u.test(value)),
-);
 
 const NAMES = ["weekly-review", "a", "b0", "zz-top", "weekly", "0-start"] as const;
 

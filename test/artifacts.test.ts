@@ -1,4 +1,4 @@
-import { Arbitrary, ConfigProvider, Effect, Exit, Layer, Schema } from "effect";
+import { Arbitrary, Effect, Exit, Layer, Schema } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
@@ -12,46 +12,20 @@ import {
 } from "../src/artifact-render.ts";
 import { Artifacts, MAX_ARTIFACT_BYTES } from "../src/artifacts.ts";
 import { Blobs } from "../src/blobs.ts";
-import { Settings } from "../src/config.ts";
-import { property } from "./property.ts";
-
-const settings = Settings.layer.pipe(
-  Layer.provide(
-    ConfigProvider.layer(
-      ConfigProvider.fromUnknown({
-        BOT_TOKEN: "x",
-        MIZOOK_WEBHOOK_SECRET: "x",
-        OPENCODE_API_KEY: "x",
-        PUBLIC_URL: "https://t.test",
-      }),
-    ),
-  ),
-);
+import { fakeSettings } from "./fake-host.ts";
+import { chars, int, oneOf, property, text } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const go = <A, E>(f: Effect.Effect<A, E, Artifacts | Blobs>) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
   const layer = Artifacts.layer.pipe(
-    Layer.provide(Sql.layer(sql)),
+    Layer.provide(Sql.layer(driverOf(db))),
     Layer.provideMerge(Blobs.memory),
-    Layer.provide(settings),
+    Layer.provide(fakeSettings),
   );
   return Effect.provide(f, layer);
 };
 
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-const oneOf = <const A extends ReadonlyArray<string | number>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
-const chars = (alphabet: string, minLength: number, maxLength: number) =>
-  Arbitrary.array(oneOf(alphabet.split("")), { minLength, maxLength }).pipe(
-    Arbitrary.map((cs) => cs.join("")),
-  );
-const survivesUtf8 = (s: string) => new TextDecoder().decode(new TextEncoder().encode(s)) === s;
-const text = Arbitrary.schema(Schema.String).pipe(Arbitrary.filter(survivesUtf8));
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 const LOWER_DIGITS = "abcdefghijklmnopqrstuvwxyz0123456789";

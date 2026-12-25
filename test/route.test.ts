@@ -1,12 +1,9 @@
 import { Arbitrary, Effect, Exit, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { routeOf } from "../src/route.ts";
-import { property } from "./property.ts";
+import { int, property } from "./property.ts";
 
 const route = (update: unknown) => routeOf(JSON.stringify(update));
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
 
 const maybe = <A>(value: Arbitrary.Arbitrary<A>) =>
   Arbitrary.all({ present: Arbitrary.schema(Schema.Boolean), value }).pipe(

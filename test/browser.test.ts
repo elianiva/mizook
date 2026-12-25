@@ -2,13 +2,7 @@ import { Arbitrary, Effect, Exit, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Browser, publicUrl, splitFrontmatter } from "../src/browser.ts";
 import { BrowserError } from "../src/errors.ts";
-import { property } from "./property.ts";
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-
-const pick = <const A extends ReadonlyArray<string>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
+import { int, oneOf, property } from "./property.ts";
 
 const titleText = Arbitrary.schema(
   Schema.String.check(
@@ -35,14 +29,14 @@ const path = Arbitrary.schema(
   Schema.String.check(Schema.isPattern(/^(\/[a-z0-9._-]*)*$/), Schema.isMaxLength(20)),
 );
 
-const scheme = pick(["http", "https", "HTTP"]);
+const scheme = oneOf(["http", "https", "HTTP"]);
 
 const label = Arbitrary.schema(
   Schema.String.check(Schema.isPattern(/^[a-z0-9]+$/), Schema.isMaxLength(10)),
 );
 
 const privateHost = Arbitrary.all({
-  form: pick([
+  form: oneOf([
     "loopback",
     "ten",
     "home",
@@ -63,8 +57,8 @@ const privateHost = Arbitrary.all({
   shared: int(64, 127),
   group: int(0, 0xffff),
   label,
-  suffix: pick([".localhost", ".internal", ".local", ".LOCAL"]),
-  named: pick(["localhost", "LOCALHOST", "0.0.0.0", "[::1]", "[::]", "metadata.google.internal"]),
+  suffix: oneOf([".localhost", ".internal", ".local", ".LOCAL"]),
+  named: oneOf(["localhost", "LOCALHOST", "0.0.0.0", "[::1]", "[::]", "metadata.google.internal"]),
   useNamed: Arbitrary.schema(Schema.Boolean),
 }).pipe(
   Arbitrary.map(({ form, a, b, c, middle, shared, group, label, suffix, named, useNamed }) => {
@@ -90,7 +84,7 @@ const privateHost = Arbitrary.all({
       case "mapped":
         return useNamed ? `[::ffff:127.${a}.${b}.${c}]` : `[::10.${a}.${b}.${c}]`;
       case "unique6":
-        return `[${useNamed ? "fd" : "fc"}${(a % 256).toString(16).padStart(2, "0")}::${group.toString(16)}]`;
+        return `[${useNamed ? "fd" : "fc"}${a.toString(16).padStart(2, "0")}::${group.toString(16)}]`;
       case "link6":
         return `[fe${(8 + (a % 4)).toString(16)}0::${group.toString(16)}]`;
       case "trailingDot":
@@ -109,32 +103,27 @@ const isPrivateIp = ([a, b]: ReadonlyArray<number>) =>
   (a === 169 && b === 254);
 
 const publicIp6 = Arbitrary.all([
-  pick(["2606:4700", "fe00", "fbff", "fec0", "2001:db8"]),
+  oneOf(["2606:4700", "fe00", "fbff", "fec0", "2001:db8"]),
   int(1, 0xffff),
 ]).pipe(Arbitrary.map(([prefix, last]) => `[${prefix}::${last.toString(16)}]`));
 
 const publicIp = Arbitrary.all([
-  pick(["", "172", "192", "169", "100"]),
+  oneOf(["", "172", "192", "169", "100"]),
   octet,
   octet,
   octet,
   octet,
 ]).pipe(
   Arbitrary.map(([lead, a, b, c, d]) => [lead === "" ? a : Number(lead), b, c, d]),
-  Arbitrary.filter((octets) => !isPrivateIp(octets) && octets.some((n) => n !== 0)),
+  Arbitrary.filter((octets) => !isPrivateIp(octets)),
   Arbitrary.map((octets) => octets.join(".")),
 );
 
 const publicName = Arbitrary.all([
   label,
   label,
-  pick(["com", "org", "io", "dev", "localhostx", "internals"]),
-]).pipe(
-  Arbitrary.filter(([first]) => first !== ""),
-  Arbitrary.map(([first, second, suffix]) =>
-    second === "" ? `${first}.${suffix}` : `${first}.${second}.${suffix}`,
-  ),
-);
+  oneOf(["com", "org", "io", "dev", "localhostx", "internals"]),
+]).pipe(Arbitrary.map(([first, second, suffix]) => `${first}.${second}.${suffix}`));
 
 const page = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -156,11 +145,11 @@ property(
   "the title is lifted out of the frontmatter, unquoted and trimmed, and the rest is the trimmed body",
   Arbitrary.all({
     title: titleText,
-    quote: pick(["", '"', "'"]),
-    spaces: pick(["", " ", "  "]),
+    quote: oneOf(["", '"', "'"]),
+    spaces: oneOf(["", " ", "  "]),
     before: Arbitrary.array(yamlLine, { maxLength: 3 }),
     after: Arbitrary.array(yamlLine, { maxLength: 3 }),
-    newline: pick(["\n", "\r\n"]),
+    newline: oneOf(["\n", "\r\n"]),
     body: bodyText,
   }),
   ({ title, quote, spaces, before, after, newline, body }) => {
@@ -209,7 +198,7 @@ property(
   "public names and public addresses, including the neighbours of private ranges, are accepted as the parsed URL",
   Arbitrary.all({
     scheme,
-    host: Arbitrary.all([publicIp, publicIp6, publicName, pick(["ip", "ip6", "name"])]),
+    host: Arbitrary.all([publicIp, publicIp6, publicName, oneOf(["ip", "ip6", "name"])]),
     port,
     path,
   }),
@@ -222,7 +211,7 @@ property(
 property(
   "schemes other than http and https, and text that is not a URL, are refused",
   Arbitrary.all({
-    scheme: pick(["ftp", "file", "ws", "javascript", "data", "httpx"]),
+    scheme: oneOf(["ftp", "file", "ws", "javascript", "data", "httpx"]),
     host: publicName,
     garbage: Arbitrary.schema(
       Schema.String.check(Schema.isPattern(/^[a-z ]*$/), Schema.isMaxLength(10)),

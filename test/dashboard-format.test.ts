@@ -1,13 +1,7 @@
 import { Arbitrary, Schema } from "effect";
 import { expect, test } from "vite-plus/test";
 import { ago, describeSpec, localDateTime, until } from "../apps/dashboard/src/format.ts";
-import { property } from "./property.ts";
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-
-const oneOf = <const A extends ReadonlyArray<string>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
+import { int, oneOf, property } from "./property.ts";
 
 const nearEdges = (minimum: number, maximum: number) =>
   Arbitrary.flatMap(int(0, 2), (pick) =>

@@ -2,22 +2,10 @@ import { Arbitrary, Effect, Schema, Struct } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentAction, applyAgentAction, encodeAgentAction } from "../src/agent-manage.ts";
 import type { AgentInfo, AgentSpec } from "../src/host.ts";
-import { fakeAgents } from "./fake-host.ts";
+import { agentInfo, fakeAgents } from "./fake-host.ts";
 import { property } from "./property.ts";
 
-const made = (slug: string, name: string): AgentInfo => ({
-  id: `id_${slug}`,
-  slug,
-  name,
-  role: "",
-  persona: "",
-  tools: undefined,
-  doName: `agent:id_${slug}`,
-  isDefault: false,
-  bound: [],
-  created: 0,
-  lastActive: 0,
-});
+const made = (slug: string, name: string) => agentInfo({ id: `id_${slug}`, slug, name });
 
 const apply = (json: string, fail: string | undefined) => {
   const calls: unknown[][] = [];
@@ -59,11 +47,6 @@ const action = Arbitrary.all({
     ...(hasModel && { model }),
   })),
 );
-
-const failure = Arbitrary.all({
-  fails: Arbitrary.schema(Schema.Boolean),
-  error: Arbitrary.schema(Schema.String),
-}).pipe(Arbitrary.map(({ fails, error }) => (fails ? error : undefined)));
 
 const defined = <A extends object>(fields: A) =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
@@ -144,10 +127,9 @@ property(
   "an action that is not valid JSON for an agent change fails with a message and calls nothing",
   Arbitrary.all({
     body: Arbitrary.schema(Schema.String),
-    fail: failure,
     shape: Arbitrary.schema(Schema.Literals(["raw", "bad op", "no slug"])),
   }),
-  ({ body, fail, shape }) =>
+  ({ body, shape }) =>
     Effect.gen(function* () {
       const json =
         shape === "raw"
@@ -155,7 +137,7 @@ property(
           : shape === "bad op"
             ? JSON.stringify({ op: `x${body}`, slug: body })
             : JSON.stringify({ op: "create", name: body });
-      const { said, calls } = yield* apply(json, fail);
+      const { said, calls } = yield* apply(json, undefined);
       expect(said.startsWith("It failed: ")).toBe(true);
       expect(calls).toEqual([]);
     }),

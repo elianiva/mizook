@@ -1,49 +1,19 @@
-import { Arbitrary, Data, Effect } from "effect";
-import { test } from "vite-plus/test";
+import { Arbitrary, Schema } from "effect";
 
-type Outcome = void | boolean;
+export { property } from "../packages/memory/test/property.ts";
 
-class FailedAssertion extends Data.TaggedError("FailedAssertion")<{ readonly cause: unknown }> {
-  override get message() {
-    return String(this.cause);
-  }
-}
-type Property<A> = (value: A) => Outcome | Promise<Outcome> | Effect.Effect<Outcome, unknown>;
+export const int = (minimum: number, maximum: number) =>
+  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
 
-const asEffect = (outcome: ReturnType<Property<never>>): Effect.Effect<Outcome, unknown> => {
-  if (outcome instanceof Promise) {
-    return Effect.tryPromise({
-      try: () => outcome,
-      catch: (cause) => new FailedAssertion({ cause }),
-    });
-  }
-  if (outcome === undefined || typeof outcome === "boolean") return Effect.succeed(outcome);
-  return outcome;
-};
+export const oneOf = <const A extends ReadonlyArray<string | number>>(values: A) =>
+  Arbitrary.schema(Schema.Literals(values));
 
-const holds =
-  <A>(property: Property<A>) =>
-  (value: A) =>
-    Effect.suspend(() => asEffect(property(value))).pipe(
-      Effect.map((outcome) => outcome !== false),
-      Effect.catchDefect((failedAssertion) => Effect.fail(failedAssertion)),
-    );
-
-export const checkProperty = async <A>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: Property<A>,
-  options?: Arbitrary.CheckOptions,
-) => {
-  const result = await Effect.runPromise(
-    Arbitrary.checkEffect(arbitrary, holds(property), { runs: 100, ...options }),
+export const chars = (alphabet: string, minLength: number, maxLength: number) =>
+  Arbitrary.array(oneOf(alphabet.split("")), { minLength, maxLength }).pipe(
+    Arbitrary.map((cs) => cs.join("")),
   );
-  const report = Arbitrary.formatCheckFailure(result);
-  if (report !== undefined) throw new Error(report);
-};
 
-export const property = <A>(
-  name: string,
-  arbitrary: Arbitrary.Arbitrary<A>,
-  check: Property<A>,
-  options?: Arbitrary.CheckOptions,
-) => test(name, () => checkProperty(arbitrary, check, options));
+const survivesUtf8 = (s: string) => new TextDecoder().decode(new TextEncoder().encode(s)) === s;
+
+/** Any text that UTF-8 keeps whole: no lone surrogate, and no leading mark a decoder drops. */
+export const text = Arbitrary.schema(Schema.String).pipe(Arbitrary.filter(survivesUtf8));

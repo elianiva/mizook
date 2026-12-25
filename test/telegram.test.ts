@@ -1,10 +1,7 @@
 import { Arbitrary, Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { callTelegramEffect, type TelegramReply } from "../scripts/telegram.ts";
-import { property } from "./property.ts";
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
+import { int, property } from "./property.ts";
 
 const word = Arbitrary.schema(
   Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9]+$/), Schema.isMaxLength(10)),
@@ -88,46 +85,45 @@ const expectedRun = (outcomes: ReadonlyArray<Outcome>, attempts: number) => {
 property(
   "a call retries network failures, rate limits and server errors with the right waits, returns the first success or permanent answer, and gives up after the last attempt",
   scenario,
-  ({ outcomes, attempts, token, method, body }) =>
-    Effect.promise(async () => {
-      const requests: Array<{ url: string; body: unknown }> = [];
-      const fetch = async (url: URL | string, init: { body: Uint8Array }) => {
-        requests.push({
-          url: String(url),
-          body: JSON.parse(new TextDecoder().decode(init.body)),
-        });
-        const o: Outcome = outcomes[requests.length - 1] ?? { ...outcomes[0]!, kind: "ok" };
-        if (o.kind === "network") throw new TypeError("fetch failed");
-        const { status, body: payload } = reply(o);
-        return Response.json(payload, { status });
-      };
-      const sleeps: number[] = [];
-      const expected = expectedRun(outcomes, attempts);
-      const outcomeOfCall = await Effect.runPromise(
-        callTelegramEffect(token, method, body, {
-          attempts,
-          fetch: fetch as unknown as typeof globalThis.fetch,
-          sleep: (ms) => Effect.sync(() => void sleeps.push(ms)),
-        }),
-      ).then(
-        (value) => ({ reply: value }),
-        (error: Error) => ({ error: error.message }),
-      );
-      if ("failure" in expected.result) {
-        expect(outcomeOfCall).toEqual({
-          error: `Telegram ${method} failed after ${attempts} attempts: ${expected.result.failure}`,
-        });
-      } else {
-        expect(outcomeOfCall).toEqual(expected.result);
-      }
-      expect(requests).toHaveLength(expected.calls);
-      expect(sleeps).toEqual(expected.sleeps);
-      for (const request of requests) {
-        expect(request).toEqual({
-          url: `https://api.telegram.org/bot${token}/${method}`,
-          body: JSON.parse(JSON.stringify(body)),
-        });
-      }
-    }),
+  async ({ outcomes, attempts, token, method, body }) => {
+    const requests: Array<{ url: string; body: unknown }> = [];
+    const fetch = async (url: URL | string, init: { body: Uint8Array }) => {
+      requests.push({
+        url: String(url),
+        body: JSON.parse(new TextDecoder().decode(init.body)),
+      });
+      const o: Outcome = outcomes[requests.length - 1] ?? { ...outcomes[0]!, kind: "ok" };
+      if (o.kind === "network") throw new TypeError("fetch failed");
+      const { status, body: payload } = reply(o);
+      return Response.json(payload, { status });
+    };
+    const sleeps: number[] = [];
+    const expected = expectedRun(outcomes, attempts);
+    const outcomeOfCall = await Effect.runPromise(
+      callTelegramEffect(token, method, body, {
+        attempts,
+        fetch: fetch as unknown as typeof globalThis.fetch,
+        sleep: (ms) => Effect.sync(() => void sleeps.push(ms)),
+      }),
+    ).then(
+      (value) => ({ reply: value }),
+      (error: Error) => ({ error: error.message }),
+    );
+    if ("failure" in expected.result) {
+      expect(outcomeOfCall).toEqual({
+        error: `Telegram ${method} failed after ${attempts} attempts: ${expected.result.failure}`,
+      });
+    } else {
+      expect(outcomeOfCall).toEqual(expected.result);
+    }
+    expect(requests).toHaveLength(expected.calls);
+    expect(sleeps).toEqual(expected.sleeps);
+    for (const request of requests) {
+      expect(request).toEqual({
+        url: `https://api.telegram.org/bot${token}/${method}`,
+        body: JSON.parse(JSON.stringify(body)),
+      });
+    }
+  },
   { size: 20 },
 );

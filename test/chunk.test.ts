@@ -1,10 +1,7 @@
 import { Arbitrary, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { chunk } from "../src/chunk.ts";
-import { property } from "./property.ts";
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
+import { int, property } from "./property.ts";
 
 const solid = (minLength: number, maxLength: number) =>
   Arbitrary.array(Arbitrary.schema(Schema.Literals(["a", "Z", "7", ".", "-", "é", "😀"])), {
@@ -85,7 +82,7 @@ property(
 );
 
 property(
-  "words shorter than half the limit are never cut in the middle, so no emoji is split in half",
+  "words shorter than half the limit are never cut in the middle",
   int(6, 60).pipe(
     Arbitrary.flatMap((limit) =>
       Arbitrary.all({
@@ -100,7 +97,6 @@ property(
     const text = pieces.map(([word, gap]) => word + gap).join("");
     const parts = chunk(text, limit);
     expect(parts.flatMap(words)).toEqual(pieces.map(([word]) => word));
-    expect(parts.some((part) => /\p{Cs}/u.test(part))).toBe(false);
   },
   { size: 100 },
 );

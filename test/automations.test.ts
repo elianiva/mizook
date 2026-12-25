@@ -4,15 +4,12 @@ import { expect } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
 import { Automations } from "../src/automations.ts";
 import { Action, type Spec } from "../src/schedule.ts";
-import { property } from "./property.ts";
+import { int, oneOf, property } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const go = <A, E>(f: Effect.Effect<A, E, Automations>) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
-  return Effect.provide(f, Automations.layer().pipe(Layer.provide(Sql.layer(sql))));
+  return Effect.provide(f, Automations.layer().pipe(Layer.provide(Sql.layer(driverOf(db)))));
 };
 
 const MINUTE = 60_000;
@@ -21,10 +18,6 @@ const DAY = 24 * HOUR;
 const FROM = Date.UTC(2026, 0, 1);
 const TO = Date.UTC(2030, 0, 1);
 
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-const oneOf = <const A extends ReadonlyArray<string | number>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
 const choose = <A>(...options: ReadonlyArray<Arbitrary.Arbitrary<A>>) =>
   int(0, options.length - 1).pipe(Arbitrary.flatMap((i) => options[i]!));
 

@@ -8,13 +8,11 @@ import { Intents } from "../src/intents.ts";
 import { Policies } from "../src/policies.ts";
 import { Skills } from "../src/skills.ts";
 import { fakeProfileStore } from "./fake-host.ts";
-import { property } from "./property.ts";
+import { int, property } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
 
 const oneOf = <const A extends ReadonlyArray<unknown>>(values: A): Arbitrary.Arbitrary<A[number]> =>
   Arbitrary.map(int(0, values.length - 1), (k) => values[k]);
@@ -43,12 +41,8 @@ const sized = (limit: number) =>
     k === 0 ? Arbitrary.map(oneOf([limit - 1, limit, limit + 1]), (n) => "w".repeat(n)) : visible,
   );
 
-const world = (profile: { current: Profile }) => {
+const world = (profile: { current: Profile } = { current: { about: "", rules: [] } }) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
   const profileStore = fakeProfileStore({
     profile: Effect.sync(() => profile.current),
     updateProfile: (about, rules) =>
@@ -63,7 +57,7 @@ const world = (profile: { current: Profile }) => {
       ),
   });
   return Layer.mergeAll(Skills.layer, Intents.layer, Policies.layer).pipe(
-    Layer.provide(Sql.layer(sql)),
+    Layer.provide(Sql.layer(driverOf(db))),
     Layer.merge(Layer.succeed(ProfileStore, profileStore)),
   );
 };
@@ -152,7 +146,6 @@ property(
     pinned: maybe(oneOf([true, false])),
   }),
   ({ name, description, body, pinned }) => {
-    const profile = { current: { about: "", rules: [] } };
     const fits =
       name.valid &&
       description.trimmed !== "" &&
@@ -181,7 +174,7 @@ property(
         body: body.trimmed,
         pinned: pinned === true,
       });
-    }).pipe(Effect.provide(world(profile)));
+    }).pipe(Effect.provide(world()));
   },
   { runs: 60 },
 );
@@ -197,7 +190,6 @@ property(
   "a pinned skill cannot be deleted or unpinned from the dashboard until its pin is lifted, and a missing skill cannot be deleted",
   Arbitrary.all({ skill: validSkill, other: validSkill }),
   ({ skill, other }) => {
-    const profile = { current: { about: "", rules: [] } };
     return Effect.gen(function* () {
       const skills = yield* Skills;
       expect((yield* edit("skills", { action: "save", ...skill })).ok).toBe(true);
@@ -224,7 +216,7 @@ property(
       expect((yield* edit("skills", { action: "delete", name: "  " })).ok).toBe(false);
       if (other.name !== skill.name)
         expect((yield* edit("skills", { action: "delete", name: other.name })).ok).toBe(false);
-    }).pipe(Effect.provide(world(profile)));
+    }).pipe(Effect.provide(world()));
   },
   { runs: 40 },
 );
@@ -308,7 +300,6 @@ property(
   "an intent is armed exactly when its description, triggers, expiry, fire count and cooldown are within limits, and an edit replaces those fields",
   Arbitrary.all({ first: intentInput, second: intentInput }),
   ({ first, second }) => {
-    const profile = { current: { about: "", rules: [] } };
     const now = Date.now();
     return Effect.gen(function* () {
       const intents = yield* Intents;
@@ -331,7 +322,7 @@ property(
       );
       if (accepted(second))
         expect((yield* edit("intents", intentRequest(second, now, id + 1))).ok).toBe(false);
-    }).pipe(Effect.provide(world(profile)));
+    }).pipe(Effect.provide(world()));
   },
   { runs: 60 },
 );
@@ -344,7 +335,6 @@ property(
     bad: oneOf([undefined, 0, -1, 1.5, 99]),
   }),
   ({ count, pick, bad }) => {
-    const profile = { current: { about: "", rules: [] } };
     const now = Date.now();
     return Effect.gen(function* () {
       const intents = yield* Intents;
@@ -369,7 +359,7 @@ property(
       expect((yield* intents.list).map((i) => [i.id, i.state])).toEqual(
         ids.map((id) => [id, id === target ? "cancelled" : "armed"]),
       );
-    }).pipe(Effect.provide(world(profile)));
+    }).pipe(Effect.provide(world()));
   },
   { runs: 30 },
 );
@@ -401,7 +391,6 @@ property(
     target: oneOf(["call Gmail.Send now", "fetch web page", "Ünï日本", "nothing here"]),
   }),
   ({ steps, target }) => {
-    const profile = { current: { about: "", rules: [] } };
     return Effect.gen(function* () {
       const policies = yield* Policies;
       let model: Rule[] = [];
@@ -451,7 +440,7 @@ property(
         hits.some((r) => r.decision === d),
       );
       expect(yield* policies.decide(target)).toBe(strictest);
-    }).pipe(Effect.provide(world(profile)));
+    }).pipe(Effect.provide(world()));
   },
   { runs: 60 },
 );

@@ -6,7 +6,7 @@ import { ToolError } from "../src/errors.ts";
 import { AutomationIdArgs } from "../src/automation-tools.ts";
 import { DateArgs, ZOOM_DESCRIPTION, ZoomArgs } from "../src/memory-tools.ts";
 import { agentTools, toolPaths } from "../src/tools.ts";
-import { property } from "./property.ts";
+import { property, text } from "./property.ts";
 
 const recorder = (failure: string) => {
   const calls: Array<{ name: string; args: unknown }> = [];
@@ -19,16 +19,9 @@ const recorder = (failure: string) => {
   return { calls, call };
 };
 
-const text = Arbitrary.schema(Schema.String).pipe(
-  Arbitrary.filter((value) => !/\p{Cs}/u.test(value)),
+const line = Arbitrary.schema(Schema.String).pipe(
+  Arbitrary.filter((value) => !/[\p{Cs}\n\r\u2028\u2029]/u.test(value)),
 );
-
-const lineOf = (schema: Schema.String) =>
-  Arbitrary.schema(schema).pipe(
-    Arbitrary.filter((value) => !/[\p{Cs}\n\r\u2028\u2029]/u.test(value)),
-  );
-
-const line = lineOf(Schema.String);
 
 const NAMESPACES = [...new Set(toolPaths.map((path) => path.slice(0, path.indexOf("."))))];
 
@@ -70,7 +63,7 @@ property(
 
 property(
   "a failed tool throws what the handler said, or that it failed without saying why",
-  lineOf(Schema.String),
+  line,
   (reason) =>
     Effect.gen(function* () {
       const { calls, call } = recorder(reason);

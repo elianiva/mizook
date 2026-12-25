@@ -5,58 +5,24 @@ import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { handleAdmin } from "../src/admin/handler.ts";
 import { overview } from "../src/admin/read.ts";
 import type { Env } from "../src/env.ts";
+import { rsa, sign } from "./access-keys.ts";
 import { DASHBOARD_TABLES } from "./dashboard-tables.ts";
-import { property } from "./property.ts";
+import { agentInfo } from "./fake-host.ts";
+import { int, property, text } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const TEAM = "me.cloudflareaccess.com";
 const AUD = "a";
 const ORIGIN = "https://x.test";
 const EMAIL = "me@example.com";
 
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-
 const oneOf = <const A extends ReadonlyArray<unknown>>(values: A): Arbitrary.Arbitrary<A[number]> =>
   Arbitrary.map(int(0, values.length - 1), (k) => values[k]);
 
-const text = Arbitrary.map(Arbitrary.schema(Schema.String), (s) => s.replace(/\p{Cs}/gu, "?"));
-
 const pattern = (regex: RegExp) => Arbitrary.schema(Schema.String.check(Schema.isPattern(regex)));
-
-const b64 = (data: string | ArrayBuffer) =>
-  btoa(
-    Array.from(
-      typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data),
-      (b) => String.fromCharCode(b),
-    ).join(""),
-  )
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-
-const rsa = async () => {
-  const pair = (await crypto.subtle.generateKey(
-    {
-      name: "RSASSA-PKCS1-v1_5",
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: "SHA-256",
-    },
-    true,
-    ["sign", "verify"],
-  )) as CryptoKeyPair;
-  const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
-  return { pair, jwk };
-};
 
 const team = await rsa();
 const stranger = await rsa();
-
-const sign = async (key: CryptoKey, claims: Record<string, unknown>) => {
-  const body = `${b64(JSON.stringify({ alg: "RS256", kid: "k" }))}.${b64(JSON.stringify(claims))}`;
-  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(body));
-  return `${body}.${b64(sig)}`;
-};
 
 const claims = { iss: `https://${TEAM}`, aud: [AUD], exp: Date.now() / 1000 + 3600, email: EMAIL };
 const token = await sign(team.pair.privateKey, claims);
@@ -72,9 +38,7 @@ const badTokens = [
 ] as const;
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", async () =>
-    Response.json({ keys: [{ kid: "k", kty: "RSA", n: team.jwk.n, e: team.jwk.e }] }),
-  );
+  vi.stubGlobal("fetch", async () => Response.json({ keys: [team.jwk] }));
   return () => vi.unstubAllGlobals();
 });
 
@@ -93,17 +57,6 @@ const post = (env: Partial<Env>, path: string, body?: string) =>
 
 type Agent = { id: string; slug: string; name: string; lastActive: number };
 type Automation = { id: number; agent: string; active: boolean; nextAt: number };
-
-const agentInfo = (a: Agent) => ({
-  ...a,
-  role: "",
-  persona: "",
-  tools: undefined,
-  doName: `agent:${a.id}`,
-  isDefault: false,
-  bound: [],
-  created: 0,
-});
 
 const agents = Arbitrary.map(
   Arbitrary.array(
@@ -130,6 +83,14 @@ const automationsFor = (ids: ReadonlyArray<string>) =>
     ),
     (list): Automation[] => list.map((a, k) => ({ ...a, id: k + 1 })),
   );
+
+const agentsWithAutomations = Arbitrary.flatMap(agents, (list) =>
+  Arbitrary.all({
+    list: Arbitrary.Constant(list),
+    chosen: oneOf(list),
+    automations: automationsFor(list.map((a) => a.id)),
+  }),
+);
 
 const world = (
   list: ReadonlyArray<Agent>,
@@ -312,13 +273,7 @@ property(
 
 property(
   "the schedules page lists only this agent's active automations",
-  Arbitrary.flatMap(agents, (list) =>
-    Arbitrary.all({
-      list: Arbitrary.Constant(list),
-      chosen: oneOf(list),
-      automations: automationsFor(list.map((a) => a.id)),
-    }),
-  ),
+  agentsWithAutomations,
   async ({ list, chosen, automations }) => {
     const res = await call(
       world(list, automations),
@@ -425,25 +380,21 @@ property(
 
 property(
   "an automation is cancelled only from the page of the agent it acts for, and unknown write routes are 404",
-  Arbitrary.flatMap(agents, (list) =>
-    Arbitrary.all({
-      list: Arbitrary.Constant(list),
-      chosen: oneOf(list),
-      automations: automationsFor(list.map((a) => a.id)),
-      target: int(1, 8),
-      result: oneOf([true, true, false]),
-      unknown: oneOf([
-        undefined,
-        undefined,
-        "/admin/api/schedules/3/approve",
-        "/admin/api/approvals/x/deny",
-        "/admin/api/approvals/1/cancel",
-        "/admin/api/nothing",
-        "/admin/api/settings/Budget",
-      ]),
-    }),
-  ),
-  async ({ list, chosen, automations, target, result, unknown }) => {
+  Arbitrary.all({
+    given: agentsWithAutomations,
+    target: int(1, 8),
+    result: oneOf([true, true, false]),
+    unknown: oneOf([
+      undefined,
+      undefined,
+      "/admin/api/schedules/3/approve",
+      "/admin/api/approvals/x/deny",
+      "/admin/api/approvals/1/cancel",
+      "/admin/api/nothing",
+      "/admin/api/settings/Budget",
+    ]),
+  }),
+  async ({ given: { list, chosen, automations }, target, result, unknown }) => {
     const cancels = { result, seen: [] as number[] };
     const acted: unknown[] = [];
     const env = world(
@@ -553,9 +504,7 @@ const settingCase: Arbitrary.Arbitrary<SettingCase> = Arbitrary.flatMap(int(0, 1
       return invalid(
         "model",
         Arbitrary.flatMap(int(0, 1), (d) =>
-          d === 0
-            ? Arbitrary.map(pattern(/^[\w]{1,10}[ ;$'"é][\w]{1,10}$/), (s) => s)
-            : Arbitrary.Constant("m".repeat(121)),
+          d === 0 ? pattern(/^[\w]{1,10}[ ;$'"é][\w]{1,10}$/) : Arbitrary.Constant("m".repeat(121)),
         ),
       );
     case 6:
@@ -797,23 +746,15 @@ const BUILT_HERE_FOR_ONE_AGENT = ["overview", "schedules", "runs"] as const;
 
 property(
   "every page the Worker builds itself decodes whole with the dashboard's schema for it",
-  Arbitrary.flatMap(agents, (list) =>
-    Arbitrary.all({
-      list: Arbitrary.Constant(list),
-      chosen: oneOf(list),
-      automations: automationsFor(list.map((a) => a.id)),
-      settings: oneOf([{}, { model: "m1" }, { model: "m2", budget: "2.5" }]),
-      rules: Arbitrary.array(text, { maxLength: 3 }),
-    }),
-  ),
-  async ({ list, chosen, automations, settings, rules }) => {
+  Arbitrary.all({
+    given: agentsWithAutomations,
+    settings: oneOf([{}, { model: "m1" }, { model: "m2", budget: "2.5" }]),
+    rules: Arbitrary.array(text, { maxLength: 3 }),
+  }),
+  async ({ given: { list, chosen, automations }, settings, rules }) => {
     const db = new DatabaseSync(":memory:");
     db.exec(DASHBOARD_TABLES);
-    const sql = {
-      all: <T>(query: string, ...params: unknown[]) =>
-        db.prepare(query).all(...(params as never[])) as T[],
-    };
-    const realOverview = { ...(await overview(sql, 1_800_000_000_000)), settings };
+    const realOverview = { ...(await overview(driverOf(db), 1_800_000_000_000)), settings };
     const base = world(list, automations);
     const automationsStub = (
       base.Automations as unknown as { getByName: () => Record<string, unknown> }

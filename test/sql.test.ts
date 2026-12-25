@@ -1,15 +1,11 @@
-import { ConfigProvider, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { Artifacts } from "../src/artifacts.ts";
 import { Blobs } from "../src/blobs.ts";
-import { Settings } from "../src/config.ts";
-import { Sql, type SqlDriver } from "../src/sql.ts";
-
-const driverOf = (db: DatabaseSync): SqlDriver => ({
-  all: <T>(query: string, ...params: unknown[]) =>
-    db.prepare(query).all(...(params as never[])) as T[],
-});
+import { Sql } from "../src/sql.ts";
+import { fakeSettings } from "./fake-host.ts";
+import { driverOf } from "./sqlite.ts";
 
 const tables = (db: DatabaseSync) =>
   db
@@ -48,26 +44,13 @@ test("a migration's steps run once, and a step added later runs once", async () 
   expect(tables(db)).toEqual(["_migrations", "t"]);
 });
 
-const settings = Settings.layer.pipe(
-  Layer.provide(
-    ConfigProvider.layer(
-      ConfigProvider.fromUnknown({
-        BOT_TOKEN: "x",
-        MIZOOK_WEBHOOK_SECRET: "x",
-        OPENCODE_API_KEY: "x",
-        PUBLIC_URL: "https://t.test",
-      }),
-    ),
-  ),
-);
-
 const buildArtifacts = (db: DatabaseSync) =>
   Effect.runPromise(
     Artifacts.use((artifacts) => artifacts.list).pipe(
       Effect.provide(
         Artifacts.layer.pipe(
           Layer.provide(Sql.layer(driverOf(db))),
-          Layer.provide(Layer.merge(Blobs.memory, settings)),
+          Layer.provide(Layer.merge(Blobs.memory, fakeSettings)),
         ),
       ),
     ),

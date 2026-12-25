@@ -1,13 +1,12 @@
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { Memory } from "@mizook/memory";
-import { ConfigProvider, Effect, Layer, Logger } from "effect";
+import { Effect, Layer, Logger } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { Agent } from "../src/agent.ts";
 import { WebThreads } from "../src/chat/threads.ts";
 import { WebChatClient } from "../src/chat/web-chat-client.ts";
 import { WebLive } from "../src/chat/web-live.ts";
-import { Settings } from "../src/config.ts";
 import { Durable } from "../src/durable.ts";
 import { Handlers } from "../src/handlers.ts";
 import { StateError } from "../src/errors.ts";
@@ -20,19 +19,8 @@ import { Sql } from "../src/sql.ts";
 import { State } from "../src/state.ts";
 import { toolPaths } from "../src/tools.ts";
 import { Usage } from "../src/usage.ts";
-import { fakeProfileStore } from "./fake-host.ts";
-
-const settings = Settings.layer.pipe(
-  Layer.provide(
-    ConfigProvider.layer(
-      ConfigProvider.fromUnknown({
-        BOT_TOKEN: "x",
-        MIZOOK_WEBHOOK_SECRET: "x",
-        OPENCODE_API_KEY: "x",
-      }),
-    ),
-  ),
-);
+import { fakeProfileStore, fakeSettings } from "./fake-host.ts";
+import { driverOf } from "./sqlite.ts";
 
 /** What the model reads when one message starts a turn, and what the turn logged. */
 const startTurn = async (
@@ -40,15 +28,11 @@ const startTurn = async (
   profile: ProfileStore["Service"] = fakeProfileStore(),
 ) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
   const conversation = { id: 1 as ConversationId, submit: async () => ({ id: 1 }) };
   const turnInputs = new Map<ConversationId, string>();
   const logged: string[] = [];
   const fakes = Layer.mergeAll(
-    settings,
+    fakeSettings,
     Layer.succeed(Memory, {
       beginTurn: (said: string, { context }: { context: string }) =>
         Effect.succeed({ text: `${context}\n\n${said}` }),
@@ -73,7 +57,7 @@ const startTurn = async (
           Layer.provide(Outbox.layer),
           Layer.provide(State.layer),
           Layer.provide(stores),
-          Layer.provide(Sql.layer(sql)),
+          Layer.provide(Sql.layer(driverOf(db))),
           Layer.provideMerge(fakes),
         ),
       ),

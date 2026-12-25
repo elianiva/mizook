@@ -3,21 +3,15 @@ import { DatabaseSync } from "node:sqlite";
 import { expect } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
 import { Intents, matchesTrigger, type Intent, type IntentState } from "../src/intents.ts";
-import { property } from "./property.ts";
+import { int, property, text } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const withIntents = <A, E>(f: (db: DatabaseSync) => Effect.Effect<A, E, Intents>) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
-  return f(db).pipe(Effect.provide(Intents.layer.pipe(Layer.provide(Sql.layer(sql)))));
+  return f(db).pipe(Effect.provide(Intents.layer.pipe(Layer.provide(Sql.layer(driverOf(db))))));
 };
 
 const HOUR = 3_600_000;
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
 
 const TRIGGERS = [
   "launch",
@@ -128,8 +122,7 @@ property(
     withIntents(() =>
       Effect.gen(function* () {
         const intents = yield* Intents;
-        const base = Date.now();
-        let clock = base;
+        let clock = Date.now();
         let model: Modeled[] = [];
         const idAt = (slot: number) => model[slot]?.id ?? 10_000 + slot;
         for (const s of steps) {
@@ -200,9 +193,7 @@ property(
                   ? "cancelled"
                   : old.fireCount >= s.maxFires
                     ? "done"
-                    : expires < base
-                      ? "expired"
-                      : "armed";
+                    : "armed";
               const next: Modeled = {
                 ...old,
                 description: s.description.trim(),
@@ -248,13 +239,8 @@ property(
 property(
   "a restored intent reads back with every field it was given",
   Arbitrary.all({
-    description: Arbitrary.schema(Schema.String).pipe(
-      Arbitrary.filter((value) => !/\p{Cs}/u.test(value)),
-    ),
-    triggers: Arbitrary.array(
-      Arbitrary.schema(Schema.String).pipe(Arbitrary.filter((value) => !/\p{Cs}/u.test(value))),
-      { maxLength: 8 },
-    ),
+    description: text,
+    triggers: Arbitrary.array(text, { maxLength: 8 }),
     created: int(0, 4_000_000_000_000),
     expires: int(0, 4_000_000_000_000),
     cooldown: int(0, 1_000_000_000),

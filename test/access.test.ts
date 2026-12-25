@@ -1,58 +1,18 @@
 import { Arbitrary, Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { makeVerifier } from "../src/admin/access.ts";
-import { property } from "./property.ts";
+import { b64, KID, rsa, sign } from "./access-keys.ts";
+import { int, oneOf, property } from "./property.ts";
 
 const TEAM = "me.cloudflareaccess.com";
 const ISSUER = `https://${TEAM}`;
 const AUD = "aud-1";
-const KID = "k1";
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-
-const oneOf = <const A extends ReadonlyArray<string>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
 
 const nearZeroOrFar = (maximum: number) =>
   Arbitrary.flatMap(int(0, 1), (near) => (near === 0 ? int(0, 2) : int(0, maximum)));
 
-const bytesToB64Url = (bytes: Uint8Array) =>
-  btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-
-const b64 = (data: string | ArrayBuffer) =>
-  bytesToB64Url(typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
-
-const rsa = async () => {
-  const pair = (await crypto.subtle.generateKey(
-    {
-      name: "RSASSA-PKCS1-v1_5",
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: "SHA-256",
-    },
-    true,
-    ["sign", "verify"],
-  )) as CryptoKeyPair;
-  const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
-  return { pair, jwk: { kid: KID, kty: "RSA", n: jwk.n!, e: jwk.e! } };
-};
-
 const team = await rsa();
 const stranger = await rsa();
-
-const sign = async (
-  key: CryptoKey,
-  claims: Record<string, unknown>,
-  header: Record<string, unknown> = { alg: "RS256", kid: KID },
-) => {
-  const body = `${b64(JSON.stringify(header))}.${b64(JSON.stringify(claims))}`;
-  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(body));
-  return `${body}.${b64(sig)}`;
-};
 
 const verify = (token: string | null, nowMs: number, teamDomain = TEAM) =>
   makeVerifier(

@@ -1,5 +1,5 @@
 import { Reads, type ReadPage } from "@mizook/admin-api";
-import { Arbitrary, Effect, Schema } from "effect";
+import { Arbitrary, Schema } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect } from "vite-plus/test";
 import {
@@ -14,30 +14,17 @@ import {
   usage,
 } from "../src/admin/read.ts";
 import { DASHBOARD_TABLES } from "./dashboard-tables.ts";
-import { property } from "./property.ts";
+import { int, oneOf, property, text } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const DAY = 86_400_000;
-
-const int = (minimum: number, maximum: number) =>
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
-
-const oneOf = <const A extends ReadonlyArray<string>>(values: A) =>
-  Arbitrary.schema(Schema.Literals(values));
-
-const io =
-  <A>(check: (value: A) => Promise<void>) =>
-  (value: A) =>
-    Effect.promise(() => check(value));
 
 const join = (parts: ReadonlyArray<string>) => parts.join("");
 
 const setup = () => {
   const db = new DatabaseSync(":memory:");
   db.exec(DASHBOARD_TABLES);
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
+  const sql = driverOf(db);
   return { db, sql };
 };
 
@@ -58,7 +45,7 @@ const now = int(1_700_000_000_000, 1_900_000_000_000);
 property(
   "an agent with nothing stored reads as empty for every page",
   Arbitrary.all({ now, days: int(1, 90), limit: int(0, 50) }),
-  io(async ({ now, days, limit }) => {
+  async ({ now, days, limit }) => {
     const { sql } = setup();
     const o = await overview(sql, now);
     expect(o).toMatchObject({
@@ -78,7 +65,7 @@ property(
     expect(await intents(sql)).toEqual([]);
     expect(await policies(sql)).toEqual([]);
     expect(await audit(sql)).toEqual([]);
-  }),
+  },
   { runs: 20 },
 );
 
@@ -122,7 +109,7 @@ property(
     limit: int(0, 30),
     order: Arbitrary.array(int(0, 1000)),
   }),
-  io(async ({ rows, kind, q, before, limit, order }) => {
+  async ({ rows, kind, q, before, limit, order }) => {
     const { db, sql } = setup();
     const add = db.prepare(`INSERT INTO mem_messages VALUES (?, ?, ?, ?, ?)`);
     for (const r of shuffled(rows, order)) add.run(r.i, r.kind, r.text, r.size, "2026-01-01");
@@ -148,7 +135,7 @@ property(
         ...(before !== undefined && { before }),
       }),
     ).toEqual(expected);
-  }),
+  },
 );
 
 const nodeKey = Arbitrary.all({ l: int(0, 12), i: int(0, 40) });
@@ -161,7 +148,7 @@ property(
     }),
     lines: Arbitrary.array(nodeKey, { maxLength: 15 }),
   }),
-  io(async ({ nodes, lines }) => {
+  async ({ nodes, lines }) => {
     const { db, sql } = setup();
     const stored = new Map<string, { text: string; size: number }>();
     const add = db.prepare(`INSERT OR IGNORE INTO mem_nodes VALUES (?, ?, ?, ?)`);
@@ -189,7 +176,7 @@ property(
       }),
     );
     expect((await overview(sql, 0)).viewLines).toBe(lines.length);
-  }),
+  },
 );
 
 const usageRows = (windowDays: number) =>
@@ -230,7 +217,7 @@ property(
   Arbitrary.flatMap(int(1, 20), (days) =>
     Arbitrary.all({ days: Arbitrary.Constant(days), now, rows: usageRows(days) }),
   ),
-  io(async ({ days, now, rows }) => {
+  async ({ days, now, rows }) => {
     const { db, sql } = setup();
     const since = now - days * DAY;
     const add = db.prepare(`INSERT INTO app_usage VALUES (?, ?, ?, ?, ?, ?, ?)`);
@@ -264,7 +251,7 @@ property(
     expect(new Map(report.byKind.map(({ kind, ...rest }) => [kind, rest]))).toEqual(byKind);
     expect(report.byKind).toHaveLength(byKind.size);
     expect(nonIncreasing(report.byKind.map((k) => k.cost))).toBe(true);
-  }),
+  },
   { runs: 60 },
 );
 
@@ -304,7 +291,7 @@ property(
       { maxLength: 40 },
     ),
   }),
-  io(async ({ now, days, calls }) => {
+  async ({ now, days, calls }) => {
     const { db, sql } = setup();
     const since = now - days * DAY;
     const add = db.prepare(`INSERT INTO mem_messages VALUES (?, ?, ?, 1, ?)`);
@@ -324,7 +311,7 @@ property(
     const shown = new Set(byTool.map((t) => t.tool));
     const least = Math.min(...byTool.map((t) => t.calls));
     for (const [tool, n] of counts) if (!shown.has(tool)) expect(n).toBeLessThanOrEqual(least);
-  }),
+  },
 );
 
 property(
@@ -342,7 +329,7 @@ property(
     ),
     order: Arbitrary.array(int(0, 1000), { maxLength: 130 }),
   }),
-  io(async ({ entries, order }) => {
+  async ({ entries, order }) => {
     const { db, sql } = setup();
     let at = 0;
     const timed = entries.map((e) => ({ ...e, at: (at += e.gap) }));
@@ -354,12 +341,11 @@ property(
         .slice(0, 100)
         .map((e) => ({ at: e.at, who: e.who, action: e.action, target: e.target, ok: e.ok === 1 })),
     );
-  }),
+  },
   { runs: 40 },
 );
 
 const name = Arbitrary.schema(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,20}$/)));
-const anyText = Arbitrary.map(Arbitrary.schema(Schema.String), (s) => s.replace(/\p{Cs}/gu, "?"));
 const maybeTime = Arbitrary.flatMap(int(0, 2), (k) =>
   k === 0 ? Arbitrary.Constant(null) : int(0, 2_000_000_000_000),
 );
@@ -370,8 +356,8 @@ property(
     rows: Arbitrary.array(
       Arbitrary.all({
         name,
-        description: anyText,
-        body: anyText,
+        description: text,
+        body: text,
         updated: int(0, 2_000_000_000_000),
         usedAt: maybeTime,
         useCount: int(0, 10_000),
@@ -381,7 +367,7 @@ property(
     ),
     order: Arbitrary.array(int(0, 100)),
   }),
-  io(async ({ rows, order }) => {
+  async ({ rows, order }) => {
     const { db, sql } = setup();
     const unique = [...new Map(rows.map((r) => [r.name, r])).values()];
     const add = db.prepare(`INSERT INTO app_skills VALUES (?, ?, ?, 0, ?, ?, ?, ?)`);
@@ -400,7 +386,7 @@ property(
           updated: r.updated,
         })),
     );
-  }),
+  },
   { runs: 50 },
 );
 
@@ -417,7 +403,7 @@ const triggers = Arbitrary.flatMap(int(0, 4), (form) => {
           ? Arbitrary.map(oneOf(["n", "t", "o"]), (v): unknown =>
               v === "n" ? null : v === "t" ? true : { o: 1 },
             )
-          : Arbitrary.map(anyText, (s): unknown => s),
+          : Arbitrary.map(text, (s): unknown => s),
       ),
       { maxLength: 6 },
     ),
@@ -434,7 +420,7 @@ property(
     rows: Arbitrary.array(
       Arbitrary.all({
         id: int(1, 10_000),
-        description: anyText,
+        description: text,
         triggers,
         created: int(0, 2_000_000_000_000),
         expires: int(0, 2_000_000_000_000),
@@ -448,7 +434,7 @@ property(
     ),
     order: Arbitrary.array(int(0, 100)),
   }),
-  io(async ({ rows, order }) => {
+  async ({ rows, order }) => {
     const { db, sql } = setup();
     const unique = [...new Map(rows.map((r) => [r.id, r])).values()];
     const add = db.prepare(`INSERT INTO app_intents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -479,7 +465,7 @@ property(
           expires: r.expires,
         })),
     );
-  }),
+  },
   { runs: 50 },
 );
 
@@ -489,14 +475,14 @@ property(
     rows: Arbitrary.array(
       Arbitrary.all({
         id: int(1, 10_000),
-        match: anyText,
+        match: text,
         decision: oneOf(["allow", "ask", "deny"]),
       }),
       { maxLength: 10 },
     ),
     order: Arbitrary.array(int(0, 100)),
   }),
-  io(async ({ rows, order }) => {
+  async ({ rows, order }) => {
     const { db, sql } = setup();
     const unique = [...new Map(rows.map((r) => [r.id, r])).values()];
     const add = db.prepare(`INSERT INTO app_policies VALUES (?, ?, ?, 0)`);
@@ -506,7 +492,7 @@ property(
         .sort((a, b) => a.id - b.id)
         .map((r) => ({ id: r.id, match: r.match, decision: r.decision })),
     );
-  }),
+  },
   { runs: 50 },
 );
 
@@ -530,7 +516,7 @@ property(
       { maxLength: 30 },
     ),
   }),
-  io(async ({ now, rows }) => {
+  async ({ now, rows }) => {
     const { db, sql } = setup();
     const add = db.prepare(`INSERT INTO app_usage VALUES (?, 'turn', 'm', 1, 1, 1, ?)`);
     const placed = rows.map((r) => ({ at: now - r.ago, cost: r.cost }));
@@ -553,7 +539,7 @@ property(
         cost: placed.filter((r) => dayOf(r.at) === day).reduce((sum, r) => sum + r.cost, 0),
       })),
     );
-  }),
+  },
   { runs: 60 },
 );
 
@@ -566,16 +552,16 @@ property(
       Arbitrary.all({
         prefix: oneOf(["setting:", "Setting:", "other:", "settings", "xsetting:", ""]),
         key: name,
-        value: anyText,
+        value: text,
       }),
       { maxLength: 8 },
     ),
-    turns: Arbitrary.array(Arbitrary.all({ chat: anyText, text: logText }), { maxLength: 5 }),
-    approvals: Arbitrary.array(Arbitrary.all({ summary: anyText, posted: int(0, 2) }), {
+    turns: Arbitrary.array(Arbitrary.all({ chat: text, text: logText }), { maxLength: 5 }),
+    approvals: Arbitrary.array(Arbitrary.all({ summary: text, posted: int(0, 2) }), {
       maxLength: 6,
     }),
   }),
-  io(async ({ messageCount, nodeCount, meta, turns, approvals }) => {
+  async ({ messageCount, nodeCount, meta, turns, approvals }) => {
     const { db, sql } = setup();
     for (let i = 0; i < messageCount; i++)
       db.prepare(`INSERT INTO mem_messages VALUES (?, 'user', 'x', 1, '')`).run(i);
@@ -604,7 +590,7 @@ property(
     expect(o.approvals).toEqual(
       approvals.map((a, k) => ({ id: k + 1, summary: a.summary, posted: a.posted === 1 })),
     );
-  }),
+  },
   { runs: 40 },
 );
 
@@ -626,29 +612,27 @@ property(
       maxLength: 8,
     }),
     lines: Arbitrary.array(nodeKey, { maxLength: 8 }),
-    settings: Arbitrary.array(Arbitrary.all({ key: name, value: anyText }), { maxLength: 4 }),
-    turns: Arbitrary.array(Arbitrary.all({ chat: anyText, text: logText }), { maxLength: 3 }),
-    approvals: Arbitrary.array(Arbitrary.all({ summary: anyText, posted: int(0, 1) }), {
+    settings: Arbitrary.array(Arbitrary.all({ key: name, value: text }), { maxLength: 4 }),
+    turns: Arbitrary.array(Arbitrary.all({ chat: text, text: logText }), { maxLength: 3 }),
+    approvals: Arbitrary.array(Arbitrary.all({ summary: text, posted: int(0, 1) }), {
       maxLength: 3,
     }),
     usage: usageRows(30),
-    skills: Arbitrary.array(
-      Arbitrary.all({ name, text: anyText, usedAt: maybeTime, pinned: int(0, 1) }),
-      { maxLength: 4 },
-    ),
-    intents: Arbitrary.array(
-      Arbitrary.all({ description: anyText, triggers, lastFired: maybeTime }),
-      { maxLength: 4 },
-    ),
+    skills: Arbitrary.array(Arbitrary.all({ name, text, usedAt: maybeTime, pinned: int(0, 1) }), {
+      maxLength: 4,
+    }),
+    intents: Arbitrary.array(Arbitrary.all({ description: text, triggers, lastFired: maybeTime }), {
+      maxLength: 4,
+    }),
     policies: Arbitrary.array(
-      Arbitrary.all({ match: anyText, decision: oneOf(["allow", "ask", "deny"]) }),
+      Arbitrary.all({ match: text, decision: oneOf(["allow", "ask", "deny"]) }),
       { maxLength: 4 },
     ),
-    audit: Arbitrary.array(Arbitrary.all({ who: anyText, action: anyText, ok: int(0, 1) }), {
+    audit: Arbitrary.array(Arbitrary.all({ who: text, action: text, ok: int(0, 1) }), {
       maxLength: 4,
     }),
   }),
-  io(async (w) => {
+  async (w) => {
     const { db, sql } = setup();
     for (const m of w.log)
       db.prepare(`INSERT INTO mem_messages VALUES (?, ?, ?, ?, ?)`).run(
@@ -710,6 +694,6 @@ property(
     readsBack("intents", await intents(sql));
     readsBack("policies", await policies(sql));
     readsBack("audit", await audit(sql));
-  }),
+  },
   { runs: 40 },
 );

@@ -29,7 +29,7 @@ const holds =
       Effect.catchDefect((failedAssertion) => Effect.fail(failedAssertion)),
     );
 
-export const checkProperty = async <A>(
+const checkProperty = async <A>(
   arbitrary: Arbitrary.Arbitrary<A>,
   property: Property<A>,
   options?: Arbitrary.CheckOptions,

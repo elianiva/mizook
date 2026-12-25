@@ -4,14 +4,11 @@ import { expect } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
 import { Policies, type Decision, type Policy } from "../src/policies.ts";
 import { property } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const withPolicies = <A, E>(effect: Effect.Effect<A, E, Policies>) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
-  return effect.pipe(Effect.provide(Policies.layer.pipe(Layer.provide(Sql.layer(sql)))));
+  return effect.pipe(Effect.provide(Policies.layer.pipe(Layer.provide(Sql.layer(driverOf(db))))));
 };
 
 const WORDS = ["gmail", "gmail.send", "send", "delete", "calendar.list", "list", ""] as const;

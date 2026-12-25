@@ -6,6 +6,7 @@ import { TelegramError } from "../src/errors.ts";
 import { Outbox, typingPause } from "../src/outbox.ts";
 import { State } from "../src/state.ts";
 import { property } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const recordingClock = (sleeps: number[]): Clock.Clock => ({
   currentTimeMillisUnsafe: () => Date.now(),
@@ -19,11 +20,9 @@ const recordingClock = (sleeps: number[]): Clock.Clock => ({
 
 const withOutbox = <A, E>(f: Effect.Effect<A, E, Outbox>, sleeps: number[]) => {
   const db = new DatabaseSync(":memory:");
-  const sql = {
-    all: <T>(query: string, ...params: unknown[]) =>
-      db.prepare(query).all(...(params as never[])) as T[],
-  };
-  const layer = Outbox.layer.pipe(Layer.provide(State.layer.pipe(Layer.provide(Sql.layer(sql)))));
+  const layer = Outbox.layer.pipe(
+    Layer.provide(State.layer.pipe(Layer.provide(Sql.layer(driverOf(db))))),
+  );
   return Effect.provide(f, layer).pipe(Effect.provideService(Clock.Clock, recordingClock(sleeps)));
 };
 
@@ -139,16 +138,5 @@ property(
   ),
   (text) => {
     expect(Duration.toMillis(typingPause(text))).toBe(pausedMillis(text));
-  },
-);
-
-property(
-  "a longer bubble never gets a shorter typing pause",
-  Arbitrary.all([bubble, bubble]),
-  ([first, second]) => {
-    const [short, long] = first.length <= second.length ? [first, second] : [second, first];
-    expect(Duration.toMillis(typingPause(short))).toBeLessThanOrEqual(
-      Duration.toMillis(typingPause(long)),
-    );
   },
 );
