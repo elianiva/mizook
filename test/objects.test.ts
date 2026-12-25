@@ -1,4 +1,3 @@
-import { Effect } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vite-plus/test";
 import type { Env } from "../src/env.ts";
@@ -13,7 +12,7 @@ vi.mock("cloudflare:workers", () => ({
   RpcTarget: class {},
 }));
 vi.mock("../src/admin/access.ts", () => ({
-  verifierFor: () => ({ verify: () => Effect.succeed("me@example.com") }),
+  verifierFor: () => ({}),
   accessWho: async () => "me@example.com",
 }));
 

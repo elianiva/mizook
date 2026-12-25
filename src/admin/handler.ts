@@ -3,11 +3,11 @@ import {
   CSRF_VALUE,
   NewArtifact,
   paths,
+  Reads,
   routes,
   type AgentRow,
   type Channel,
   type Overview,
-  type ReadPage,
   type RunRow,
   type ScheduleRow,
   type Summary,
@@ -19,7 +19,7 @@ import type { AgentInfo } from "../host.ts";
 import { KIND_TYPES } from "../artifact-render.ts";
 import { agentObject, automationsObject, hubObject } from "../objects.ts";
 import { isSettingKey, settingRefusal } from "../state.ts";
-import { verifierFor } from "./access.ts";
+import { accessWho, verifierFor } from "./access.ts";
 
 /** What the Agents page shows: an agent's identity and configuration, not its activity. */
 const agentRow = (a: AgentInfo, model: string): AgentRow => ({
@@ -34,22 +34,6 @@ const agentRow = (a: AgentInfo, model: string): AgentRow => ({
   created: a.created,
   lastActive: a.lastActive,
 });
-
-const PAGES = new Set<string>([
-  "overview",
-  "messages",
-  "message",
-  "memory",
-  "usage",
-  "schedules",
-  "skills",
-  "intents",
-  "policies",
-  "runs",
-  "audit",
-  "artifacts",
-  "artifact",
-] satisfies ReadonlyArray<ReadPage>);
 
 const agentAsChannelRow = (a: AgentInfo): Channel => ({
   doName: a.doName,
@@ -102,8 +86,7 @@ const agentAutomations = async (
 const api = async (name: string, url: URL, env: Env): Promise<Response> => {
   const hub = hubObject(env);
   const agents = await hub.agents();
-  const channels = agents.map(agentAsChannelRow);
-  if (name === "channels") return json(channels);
+  if (name === "channels") return json(agents.map(agentAsChannelRow));
   if (name === "profile") return json(await hub.profile());
   if (name === "agents")
     return json(
@@ -116,34 +99,31 @@ const api = async (name: string, url: URL, env: Env): Promise<Response> => {
     );
   if (name === "summary") {
     const overviewRowPerChannel = await Promise.all(
-      channels.map(async (c): Promise<Summary> => {
-        const o = await agentObject(env, c.doName).overview();
+      agents.map(async (a): Promise<Summary> => {
+        const o = await agentObject(env, a.doName).overview();
         return {
-          doName: c.doName,
-          name: c.name,
-          lastActive: c.lastActive,
+          doName: a.doName,
+          name: a.name,
+          lastActive: a.lastActive,
           messages: o.messages,
           spend24h: o.spend.last24h,
           spend7d: o.spend.last7d,
           pending: o.turns.length,
           approvals: o.approvals.length,
-          schedules: (await automationsObject(env).list(c.doName.replace(/^agent:/, ""))).filter(
-            (a) => a.active,
-          ).length,
+          schedules: (await automationsObject(env).list(a.id)).filter(({ active }) => active)
+            .length,
           budget: Number(o.settings["budget"]) || 0,
         };
       }),
     );
     return json(overviewRowPerChannel);
   }
-  if (!PAGES.has(name)) return json({ error: "not found" }, 404);
-  const wanted = url.searchParams.get("c") ?? "";
-  const channel = channels.find((c) => c.doName === wanted);
-  if (!channel) return json({ error: "no such channel" }, 404);
-  const agent = agents.find((a) => a.doName === channel.doName)!;
+  if (!Object.hasOwn(Reads, name)) return json({ error: "not found" }, 404);
+  const agent = agents.find((a) => a.doName === url.searchParams.get("c"));
+  if (!agent) return json({ error: "no such channel" }, 404);
   if (name === "schedules" || name === "runs")
     return json(await agentAutomations(env, agent, name));
-  const rpc = agentObject(env, channel.doName);
+  const rpc = agentObject(env, agent.doName);
   if (name === "overview") {
     const data = await rpc.overview();
     const activeTimedAutomations = (await automationsObject(env).list(agent.id)).filter(
@@ -175,12 +155,6 @@ const serveDashboardApp = async (request: Request, env: Env): Promise<Response> 
   response.headers.set("x-content-type-options", "nosniff");
   if (!isStaticFileRequest) response.headers.set("cache-control", "no-store");
   return response;
-};
-
-const ACTIONS: Record<string, string> = {
-  approve: "approve",
-  deny: "deny",
-  cancel: "cancel_schedule",
 };
 
 const bodyOf = (request: Request): Promise<unknown> =>
@@ -295,20 +269,21 @@ const act = async (request: Request, url: URL, who: string, env: Env): Promise<R
   }
 
   const match = routes.approvalOrSchedule.exec(url.pathname);
-  const action = match && ACTIONS[(match[2] ?? match[4])!];
-  if (!match || !action) return json({ error: "not found" }, 404);
-  if (action === "cancel_schedule") {
-    const id = Number(match[3]);
+  if (!match) return json({ error: "not found" }, 404);
+  const [, approvalId, answer, scheduleId] = match;
+  if (scheduleId !== undefined) {
+    const id = Number(scheduleId);
     const automation = await automationsObject(env).get(id);
-    const agentId = channel.doName.replace(/^agent:/, "");
     const actsForThisAgent =
-      !!automation && automation.action.kind !== "webhook" && automation.action.agent === agentId;
+      !!automation &&
+      automation.action.kind !== "webhook" &&
+      automation.action.agent === channel.id;
     if (!actsForThisAgent) return json({ error: "already gone" }, 409);
     return (await automationsObject(env).cancel(id))
       ? json({ ok: true })
       : json({ error: "already gone" }, 409);
   }
-  return (await rpc.act(who, action, Number(match[1] ?? match[3])))
+  return (await rpc.act(who, answer as "approve" | "deny", Number(approvalId)))
     ? json({ ok: true })
     : json({ error: "already gone" }, 409);
 };
@@ -316,13 +291,8 @@ const act = async (request: Request, url: URL, who: string, env: Env): Promise<R
 export const handleAdmin = async (request: Request, env: Env): Promise<Response> => {
   if (request.method !== "GET" && request.method !== "POST")
     return new Response("Method not allowed", { status: 405 });
-  const accessVerifier = verifierFor(env);
-  if (!accessVerifier) return new Response("The dashboard is not configured", { status: 503 });
-  const who = await Effect.runPromise(
-    accessVerifier
-      .verify(request.headers.get("cf-access-jwt-assertion"))
-      .pipe(Effect.match({ onSuccess: (email) => email, onFailure: () => undefined })),
-  );
+  if (!verifierFor(env)) return new Response("The dashboard is not configured", { status: 503 });
+  const who = await accessWho(request, env);
   if (who === undefined) return new Response("Forbidden", { status: 403 });
 
   const url = new URL(request.url);
