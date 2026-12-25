@@ -12,6 +12,7 @@ export interface AgentInfo {
   readonly name: string;
   readonly role: string;
   readonly persona: string;
+  /** The only tools it gets; undefined for every tool. */
   readonly tools: ReadonlyArray<string> | undefined;
   readonly doName: string;
   readonly isDefault: boolean;
@@ -123,10 +124,11 @@ export class ProfileStore extends Context.Service<
   }
 >()("mizook/ProfileStore") {}
 
-/** The global skills, kept in the Hub and seen by every agent. Unpinning one does nothing. */
-export class GlobalSkills extends Context.Service<GlobalSkills, Skills["Service"]>()(
-  "mizook/GlobalSkills",
-) {}
+/** The global skills, kept in the Hub and seen by every agent. An automation pins the one it names. */
+export class GlobalSkills extends Context.Service<
+  GlobalSkills,
+  Omit<Skills["Service"], "setPinned">
+>()("mizook/GlobalSkills") {}
 
 /** The Automations Durable Object, as this agent reaches it. */
 export class AutomationsClient extends Context.Service<

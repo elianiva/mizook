@@ -61,8 +61,6 @@ const parseStringList = (json: string): string[] | undefined =>
     ),
   );
 
-const EVERY_TOOL = undefined;
-
 const refusable = <A>(effect: Effect.Effect<A, StateError | InvalidInput>) =>
   effect.pipe(
     Effect.map((value): Refusable<A> => ({ ok: true, value })),
@@ -77,8 +75,7 @@ const runWith = <A>(
 ) => skills.then((s) => Effect.runPromise(f(s)));
 
 /**
- * The Hub's skills, mirroring `Skills["Service"]` with promises. A refusal travels as data. Only
- * pinning crosses: an automation pins the global skill it names, and nothing unpins one.
+ * The Hub's skills, mirroring `GlobalSkills["Service"]` with promises. A refusal travels as data.
  */
 export class HubSkills extends RpcTarget {
   readonly #skills: Promise<Skills["Service"]>;
@@ -112,10 +109,6 @@ export class HubSkills extends RpcTarget {
     return runWith(this.#skills, (s) => s.pin(name));
   }
 
-  setPinned(name: string, pinned: boolean): Promise<void> {
-    return runWith(this.#skills, (s) => (pinned ? s.pin(name) : Effect.void));
-  }
-
   index(): Promise<ReadonlyArray<{ name: string; description: string }>> {
     return runWith(this.#skills, (s) => s.index);
   }
@@ -127,8 +120,6 @@ export class Hub extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const sql = ctx.storage.sql;
-    const dropLegacyChannels = () => sql.exec(`DROP TABLE IF EXISTS channels`);
-    dropLegacyChannels();
     sql.exec(
       `CREATE TABLE IF NOT EXISTS agents (
          id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
@@ -203,10 +194,9 @@ export class Hub extends DurableObject<Env> {
   }
 
   private get webDefaultId(): string {
-    const saved = this.ctx.storage.sql
+    return this.ctx.storage.sql
       .exec<{ value: string }>(`SELECT value FROM hub_meta WHERE key = 'default_web'`)
-      .toArray()[0]?.value;
-    return saved !== undefined && this.row(saved) !== undefined ? saved : this.defaultId;
+      .one().value;
   }
 
   webDefaultAgent(): AgentInfo {
@@ -218,14 +208,13 @@ export class Hub extends DurableObject<Env> {
       .exec<{ place: string }>(`SELECT place FROM bindings WHERE agent_id = ?`, row.id)
       .toArray()
       .map((b) => b.place);
-    const tools = parseStringList(row.tools) ?? EVERY_TOOL;
     return {
       id: row.id,
       slug: row.slug,
       name: row.name,
       role: row.role,
       persona: row.persona,
-      tools,
+      tools: parseStringList(row.tools),
       doName: agentDoName(row.id),
       isDefault: row.id === this.defaultId,
       bound,
@@ -286,16 +275,6 @@ export class Hub extends DurableObject<Env> {
         };
   }
 
-  private webThreadRow(id: string): WebThreadRow | undefined {
-    return this.ctx.storage.sql
-      .exec<WebThreadRow>(
-        `SELECT id, agent_id, title, preview, created, updated, archived
-         FROM web_threads WHERE id = ?`,
-        id,
-      )
-      .toArray()[0];
-  }
-
   webThreads(): WebThreadInfo[] {
     return this.ctx.storage.sql
       .exec<WebThreadRow>(
@@ -307,11 +286,6 @@ export class Hub extends DurableObject<Env> {
         const info = this.webThreadInfo(row);
         return info === undefined ? [] : [info];
       });
-  }
-
-  webThread(id: string): WebThreadInfo | undefined {
-    const row = this.webThreadRow(id);
-    return row && this.webThreadInfo(row);
   }
 
   private badSpec(spec: Partial<AgentSpec>, id?: string): string | undefined {

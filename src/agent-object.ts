@@ -90,7 +90,6 @@ const globalSkills = (hub: () => HubStub): GlobalSkills["Service"] => {
       call("remove global skill", (s) => s.remove(name)).pipe(Effect.flatMap(fromRefusable)),
     touch: (name) => call("touch global skill", (s) => s.touch(name)),
     pin: (name) => call("pin global skill", (s) => s.pin(name)),
-    setPinned: (name, pinned) => call("pin global skill", (s) => s.setPinned(name, pinned)),
     index: call("global skills", (s) => s.index()),
   };
 };
