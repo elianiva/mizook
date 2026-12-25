@@ -26,7 +26,14 @@ const fakeAi = (replies: Replies, calls: Call[]) =>
           : { response: replies.description };
     },
     toMarkdown: async (document: { name: string; blob: Blob }) => {
-      calls.push({ model: "toMarkdown", input: { name: document.name, type: document.blob.type } });
+      calls.push({
+        model: "toMarkdown",
+        input: {
+          name: document.name,
+          type: document.blob.type,
+          bytes: new Uint8Array(await document.blob.arrayBuffer()),
+        },
+      });
       return replies.markdownFails
         ? {
             id: "1",
@@ -51,17 +58,21 @@ const extract = (ai: Ai | undefined, input: ExtractInput) =>
     Effect.provide(Media.layer(ai)),
   );
 
+const documentTypes = [
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+] as const;
+
 const contentType = Arbitrary.schema(
   Schema.Literals([
     "audio/ogg",
     "audio/mpeg",
     "image/png",
     "image/jpeg",
-    "application/pdf",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ...documentTypes,
     "application/zip",
     "application/pdfx",
     "text/plain",
@@ -129,14 +140,6 @@ const lastExtension = (fileName: string) => {
   return dot === -1 ? "" : fileName.slice(dot + 1).toLowerCase();
 };
 
-const documentTypes = [
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-];
-
 const expectedKind = ({ contentType, name }: ExtractInput) => {
   const ext = lastExtension(name);
   if (contentType.startsWith("audio/") || ["ogg", "oga", "mp3", "m4a", "wav", "flac"].includes(ext))
@@ -146,7 +149,7 @@ const expectedKind = ({ contentType, name }: ExtractInput) => {
     ["png", "jpg", "jpeg", "webp", "gif", "heic"].includes(ext)
   )
     return "description";
-  if (documentTypes.includes(contentType)) return "document";
+  if (documentTypes.some((type) => type === contentType)) return "document";
   return undefined;
 };
 
@@ -179,7 +182,7 @@ property(
 );
 
 property(
-  "the AI receives the file itself: audio and image bytes as numbers, documents with their name and type",
+  "the AI receives the file itself: audio and image bytes as numbers, documents whole with their name and type",
   Arbitrary.all({ input, replies }).pipe(
     Arbitrary.filter(({ input }) => expectedKind(input) !== undefined),
   ),
@@ -199,6 +202,7 @@ property(
         expect(call.input).toEqual({
           name: input.name === "" ? "attachment" : input.name,
           type: input.contentType,
+          bytes: new Uint8Array(input.bytes),
         });
       }
     }),
