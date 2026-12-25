@@ -11,7 +11,6 @@ const fire = (target: EventTarget, type: string, x: number, y: number) => {
   const points = [touch(x, y)];
   Object.defineProperties(event, {
     touches: { value: type === "touchend" ? [] : points },
-    targetTouches: { value: type === "touchend" ? [] : points },
     changedTouches: { value: points },
   });
   target.dispatchEvent(event);

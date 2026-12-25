@@ -102,17 +102,13 @@ export const swipeDrawer = <Message>(
 
     const paint = () => {
       root.style.setProperty("--swipe-offset", `${offset}px`);
-      root.style.setProperty(
-        "--swipe-progress",
-        String(width === 0 ? 0 : clamp(offset / width, 0, 1)),
-      );
+      root.style.setProperty("--swipe-progress", String(clamp(offset / width, 0, 1)));
     };
 
     // iOS's rubber band: each extra pixel pulls less than the one before it,
     // so the gap past either end never grows wider than RUBBER of the panel.
     const rubber = (value: number): number => {
       const limit = width * RUBBER;
-      if (limit === 0) return value;
       if (value < 0) {
         const past = -value;
         return -(past * limit) / (limit + past);
@@ -145,9 +141,10 @@ export const swipeDrawer = <Message>(
         distance < 1
           ? 0
           : Math.round(
-              Math.min(
+              clamp(
+                distance / Math.max(Math.abs(speed), SETTLE_SLOWEST),
+                SETTLE_MIN_MS,
                 SETTLE_MAX_MS,
-                Math.max(SETTLE_MIN_MS, distance / Math.max(Math.abs(speed), SETTLE_SLOWEST)),
               ),
             );
       root.style.setProperty("--swipe-settle", `${duration}ms`);
@@ -177,9 +174,8 @@ export const swipeDrawer = <Message>(
       freeDirection = false;
     };
 
-    const beginDrag = (x: number) => {
+    const beginDrag = (startX: number) => {
       const panel = panelOf();
-      const settling = settleTimer !== undefined;
       // Measure while the settled attributes still hold the panel in place;
       // removing `data-swiped` lets ui-sdk's entrance animation start again.
       const rect = panel?.getBoundingClientRect();
@@ -197,12 +193,9 @@ export const swipeDrawer = <Message>(
       // Start the drag where it is rather than where the Model says it should be.
       const caught =
         rect === undefined || !openAtStart ? undefined : clamp(rect.left + rect.width, 0, width);
-      const moving = settling || (caught !== undefined && caught > 0 && caught < width);
-      freeDirection = moving;
-      anchorX = start?.x ?? x;
+      anchorX = startX;
       anchorOffset = caught ?? (openAtStart ? width : 0);
       dragging = true;
-      axis = "horizontal";
       root.setAttribute("data-swiping", "");
       if (!openAtStart) emit(options.open());
       offset = anchorOffset;
@@ -268,7 +261,7 @@ export const swipeDrawer = <Message>(
           axis = "vertical";
           return;
         }
-        beginDrag(touch.clientX);
+        beginDrag(start.x);
       }
       if (event.cancelable) event.preventDefault();
       stopAnimations();
@@ -288,7 +281,7 @@ export const swipeDrawer = <Message>(
       if (now - lastAt > PAUSE_MS) velocity = 0;
       const endX = touch?.clientX;
       if (endX !== undefined && endX !== lastX) sample(endX, now);
-      const progress = width === 0 ? 0 : clamp(offset / width, 0, 1);
+      const progress = clamp(offset / width, 0, 1);
       // A flick settles the way it went, even against the distance; a slow
       // release settles by which half it is on.
       const toOpen = Math.abs(velocity) > FLICK ? velocity > 0 : progress >= 0.5;
