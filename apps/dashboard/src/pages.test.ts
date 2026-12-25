@@ -4,7 +4,7 @@ import { Scene } from "foldkit/test";
 import { expect, test } from "vite-plus/test";
 import type { ScheduleRow } from "@mizook/admin-api";
 
-import { channelsQuery, schedulesQuery } from "./api.ts";
+import { auditQuery, channelsQuery, schedulesQuery } from "./api.ts";
 import { Message } from "./message.ts";
 import type { Model } from "./model.ts";
 import { init, update } from "./update.ts";
@@ -74,5 +74,23 @@ test("automations read soonest first, with webhooks last", () => {
     ...["job 3", "job 4", "job 2", "job 1"].map((job, index) =>
       Scene.expect(Scene.nth(jobs, index)).toHaveText(job),
     ),
+  );
+});
+
+test("the audit page labels its local times without a zone", () => {
+  const model = update(
+    opened(`/admin/audit?channel=${channel}`),
+    Message.GotAuditMessage({
+      message: auditQuery.Message.CompletedFetch({
+        args: { channel },
+        generation: 1,
+        result: Result.succeed([{ at: 1, who: "me", action: "cancel", target: 1, ok: true }]),
+      }),
+    }),
+  ).model;
+  Scene.scene(
+    { update, view },
+    Scene.given(model),
+    Scene.expect(Scene.role("columnheader", { name: "When" })).toExist(),
   );
 });

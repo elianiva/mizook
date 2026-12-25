@@ -12,7 +12,7 @@ export const auditView = (model: Model, channel: string, h: H): Html =>
       onEmpty: () => emptyView("Nothing has been done from the dashboard yet.", h),
       onNonEmpty: (list) =>
         tableView(
-          [th("When (UTC)", h), th("Who", h), th("Action", h), th("Target", h), th("Result", h)],
+          [th("When", h), th("Who", h), th("Action", h), th("Target", h), th("Result", h)],
           Array.map(list, (row) =>
             h.keyed("tr")(
               `${row.at}:${row.action}:${row.target}`,
