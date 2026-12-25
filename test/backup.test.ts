@@ -48,6 +48,15 @@ const channel = (blobs: Layer.Layer<Blobs>) => {
   );
 };
 
+const storeContents = Effect.gen(function* () {
+  const store = yield* Store;
+  return {
+    messages: yield* store.messagesFrom(0, Number.MAX_SAFE_INTEGER),
+    nodes: yield* store.nodesAfter(undefined, Number.MAX_SAFE_INTEGER),
+    views: yield* store.loadViews,
+  };
+});
+
 const archiveBytes = Effect.flatMap(Backup, (backup) =>
   Stream.runCollect(backup.archive).pipe(
     Effect.map((chunks) => {
@@ -195,7 +204,7 @@ property(
           }
           return {
             tar: yield* archiveBytes,
-            snapshot: yield* store.snapshot,
+            snapshot: yield* storeContents,
             intents: (yield* intents.list).map((intent) => ({ ...intent, id: 0 })),
           };
         }).pipe(Effect.provide(source));
@@ -204,10 +213,9 @@ property(
 
         const target = yield* Layer.build(channel(blobs));
         yield* Effect.gen(function* () {
-          const store = yield* Store;
           const backup = yield* Backup;
           yield* backup.restoreTar(exported.tar);
-          expect(yield* store.snapshot).toEqual(exported.snapshot);
+          expect(yield* storeContents).toEqual(exported.snapshot);
           expect(yield* (yield* State).settings).toEqual(
             Object.fromEntries(contents.settings.map(({ key, value }) => [key, value])),
           );
@@ -321,7 +329,7 @@ test("a memory larger than a page backs up a page at a time and restores whole",
               yield* store.putNode({ l, i, text: `node ${l}:${i}`, size: 0 });
           yield* backup.backupIfDue(START);
           expect(yield* backup.backupIfDue(START + DAY)).toBe(true);
-          return yield* store.snapshot;
+          return yield* storeContents;
         }).pipe(Effect.provide(source));
 
         const target = yield* Layer.build(channel(blobs));
@@ -329,7 +337,7 @@ test("a memory larger than a page backs up a page at a time and restores whole",
           const [key] = yield* (yield* Blobs).list("backup/");
           const saved = yield* (yield* Blobs).get(key!);
           yield* (yield* Backup).restoreTar(saved!.body);
-          const restored = yield* (yield* Store).snapshot;
+          const restored = yield* storeContents;
           expect(restored.messages).toEqual(original.messages);
           expect(restored.nodes).toEqual(original.nodes);
         }).pipe(Effect.provide(target));

@@ -1,6 +1,6 @@
 import { Arbitrary, Cause, Effect, Exit, Layer, Schema } from "effect";
 import { DatabaseSync } from "node:sqlite";
-import { expect } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import {
   ArchiveError,
   Memory,
@@ -12,8 +12,8 @@ import {
   byteLength,
   clipToolOutput,
   fromFiles,
+  pageFiles,
   sqliteStore,
-  toFiles,
   type Kind,
   type Message,
   type Node,
@@ -761,21 +761,86 @@ const byNode = (a: Node, b: Node) => a.l - b.l || a.i - b.i;
 
 const snapshot = snapshotOf(0);
 
+const filesOf = ({ messages, nodes, views }: Snapshot) =>
+  Object.fromEntries([
+    pageFiles.messages(messages),
+    pageFiles.nodes(0, nodes),
+    ...(views ? [pageFiles.views(views)] : []),
+  ]);
+
+const storeContents = Effect.gen(function* () {
+  const store = yield* Store;
+  return {
+    messages: [...(yield* store.messagesFrom(0, Number.MAX_SAFE_INTEGER))],
+    nodes: [...(yield* store.nodesAfter(undefined, Number.MAX_SAFE_INTEGER))],
+    views: yield* store.loadViews,
+  } satisfies Snapshot;
+});
+
 property("an archive's files read back to the same log, nodes and views", snapshot, (original) =>
   Effect.gen(function* () {
-    const files = toFiles(original);
-    const read = yield* fromFiles(files);
+    const read = yield* fromFiles(filesOf(original));
     expect(read.messages).toEqual(original.messages);
     expect(read.nodes.toSorted(byNode)).toEqual(original.nodes.toSorted(byNode));
     expect(read.views).toEqual(original.views);
-    for (const path of Object.keys(files))
-      expect(
-        path === "view.json" || /^(main|tree)\/(\d{4}-\d{2}-\d{2}|unknown)\.jsonl$/.test(path),
-      ).toBe(true);
-    for (const m of original.messages)
-      expect(files[`main/${m.date.slice(0, 10)}.jsonl`]).toContain(JSON.stringify(m));
   }),
 );
+
+/** Backups kept from before the paged layout name each file after a day, and a clock can go back. */
+const perDayArchive = {
+  "main/2025-12-31.jsonl": `{"i":2,"kind":"note","text":"the clock went back","size":19,"date":"2025-12-31T12:00:00.000Z"}
+`,
+  "main/2026-01-01.jsonl": `{"i":0,"kind":"user","text":"hello","size":5,"date":"2026-01-01T09:00:00.000Z"}
+{"i":1,"kind":"agent","text":"hi","size":2,"date":"2026-01-01T23:59:59.000Z"}
+`,
+  "tree/2025-12-31.jsonl": `{"l":0,"i":2,"text":"note: the clock went back","size":25}
+`,
+  "tree/2026-01-01.jsonl": `{"l":0,"i":0,"text":"user: hello","size":11}
+{"l":0,"i":1,"text":"agent: hi","size":9}
+{"l":1,"i":0,"text":"user: hello\\nagent: hi","size":21}
+`,
+  "view.json": `{"chat":{"lines":[[1,0],[0,2]],"pending":false},"compaction":{"lines":[[1,0],[0,2]],"pending":true}}`,
+};
+
+test("an archive with one file per day reads back in message order", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const read = yield* fromFiles(perDayArchive);
+      expect(read.messages).toEqual([
+        { i: 0, kind: "user", text: "hello", size: 5, date: "2026-01-01T09:00:00.000Z" },
+        { i: 1, kind: "agent", text: "hi", size: 2, date: "2026-01-01T23:59:59.000Z" },
+        {
+          i: 2,
+          kind: "note",
+          text: "the clock went back",
+          size: 19,
+          date: "2025-12-31T12:00:00.000Z",
+        },
+      ]);
+      expect(read.nodes.toSorted(byNode)).toEqual([
+        { l: 0, i: 0, text: "user: hello", size: 11 },
+        { l: 0, i: 1, text: "agent: hi", size: 9 },
+        { l: 0, i: 2, text: "note: the clock went back", size: 25 },
+        { l: 1, i: 0, text: "user: hello\nagent: hi", size: 21 },
+      ]);
+      expect(read.views).toEqual({
+        chat: {
+          lines: [
+            [1, 0],
+            [0, 2],
+          ],
+          pending: false,
+        },
+        compaction: {
+          lines: [
+            [1, 0],
+            [0, 2],
+          ],
+          pending: true,
+        },
+      });
+    }),
+  ));
 
 property(
   "an archive with a message missing from its log is not read",
@@ -784,7 +849,7 @@ property(
     Effect.gen(function* () {
       const missing = cut % (snapshot.messages.length - 1);
       const gapped = { ...snapshot, messages: snapshot.messages.filter((m) => m.i !== missing) };
-      const exit = yield* Effect.exit(fromFiles(toFiles(gapped)));
+      const exit = yield* Effect.exit(fromFiles(filesOf(gapped)));
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ArchiveError).toBe(true);
       expect(String(Cause.squash((exit as Exit.Failure<unknown, unknown>).cause))).toContain(
         `message ${missing} is missing`,
@@ -806,10 +871,10 @@ property(
           size: 2,
           date: "2026-01-01T00:00:00Z",
         });
-      const before = yield* store.snapshot;
+      const before = yield* storeContents;
       const exit = yield* Effect.exit(store.restore(snapshot));
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(yield* store.snapshot).toEqual(before);
+      expect(yield* storeContents).toEqual(before);
     }).pipe(Effect.provide(Store.inMemory)),
 );
 
@@ -823,8 +888,7 @@ property(
           const memory = yield* Memory;
           yield* appendAll(messages);
           yield* memory.idle;
-          const store = yield* Store;
-          return { view: (yield* memory.renderView).text, files: toFiles(yield* store.snapshot) };
+          return { view: (yield* memory.renderView).text, files: filesOf(yield* storeContents) };
         }),
         { model: fakeSummarizer(newModel()) },
       );

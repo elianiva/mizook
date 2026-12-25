@@ -36,7 +36,7 @@ export interface ViewBudget {
 }
 
 export interface ViewState {
-  lines: Array<[l: number, i: number]>;
+  lines: ReadonlyArray<readonly [l: number, i: number]>;
   pending: boolean;
 }
 

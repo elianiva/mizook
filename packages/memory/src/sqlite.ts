@@ -5,7 +5,7 @@ import type { Kind, Message, Node, PersistedViews, SearchHit, Snapshot } from ".
 
 const SearchRow = Schema.Struct({
   i: Schema.Finite,
-  kind: Schema.String,
+  kind: Schema.Literals(["user", "agent", "tool", "echo", "note"]),
   date: Schema.String,
   snippet: Schema.String,
 });
@@ -68,10 +68,7 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
         run("search", async () => {
           const text = query.trim();
           if (text === "") return [];
-          const quotedFtsTerms = text
-            .split(/\s+/)
-            .filter((term) => term !== "")
-            .map((term) => `"${term.replaceAll('"', '""')}"`);
+          const quotedFtsTerms = text.split(/\s+/).map((term) => `"${term.replaceAll('"', '""')}"`);
           const hits = await sql.all(
             `SELECT m.i, m.kind, m.date,
                snippet(mem_messages_fts, 0, '[', ']', '...', 16) AS snippet
@@ -90,33 +87,50 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
           Effect.mapError((cause) =>
             cause instanceof StoreError ? cause : new StoreError({ operation: "search", cause }),
           ),
-          Effect.map((rows) =>
-            rows.map((row): SearchHit => ({
-              i: row.i,
-              kind: row.kind as Kind,
-              date: row.date,
-              snippet: row.snippet,
-            })),
-          ),
         );
 
+      const messageCount = run(
+        "messageCount",
+        async () =>
+          (await sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM mem_messages`))[0]?.n ?? 0,
+      );
+
+      const appendMessage = (m: Message) =>
+        run("appendMessage", async () => {
+          await sql.all(
+            `INSERT INTO mem_messages (i, kind, text, size, date) VALUES (?, ?, ?, ?, ?)`,
+            m.i,
+            m.kind,
+            m.text,
+            m.size,
+            m.date,
+          );
+        });
+
+      const putNode = (n: Node) =>
+        run("putNode", async () => {
+          await sql.all(
+            `INSERT OR IGNORE INTO mem_nodes (l, i, text, size) VALUES (?, ?, ?, ?)`,
+            n.l,
+            n.i,
+            n.text,
+            n.size,
+          );
+        });
+
+      const saveViews = (views: PersistedViews) =>
+        run("saveViews", async () => {
+          await sql.all(
+            `INSERT INTO mem_views (id, json) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`,
+            JSON.stringify(views),
+          );
+        });
+
       return Store.of({
-        messageCount: run(
-          "messageCount",
-          async () =>
-            (await sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM mem_messages`))[0]?.n ?? 0,
-        ),
-        appendMessage: (m) =>
-          run("appendMessage", async () => {
-            await sql.all(
-              `INSERT INTO mem_messages (i, kind, text, size, date) VALUES (?, ?, ?, ?, ?)`,
-              m.i,
-              m.kind,
-              m.text,
-              m.size,
-              m.date,
-            );
-          }),
+        messageCount,
+        appendMessage,
+        putNode,
+        saveViews,
         getMessage: (i) =>
           run("getMessage", async () => {
             const row = (
@@ -128,16 +142,6 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
             return row && ({ ...row, kind: row.kind as Kind } satisfies Message);
           }),
         search,
-        putNode: (n: Node) =>
-          run("putNode", async () => {
-            await sql.all(
-              `INSERT OR IGNORE INTO mem_nodes (l, i, text, size) VALUES (?, ?, ?, ?)`,
-              n.l,
-              n.i,
-              n.text,
-              n.size,
-            );
-          }),
         getNode: (l, i) =>
           run(
             "getNode",
@@ -178,69 +182,17 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
               limit,
             ),
           ),
-        snapshot: run("snapshot", async () => {
-          const messages = (
-            await sql.all<Omit<Message, "kind"> & { kind: string }>(
-              `SELECT i, kind, text, size, date FROM mem_messages ORDER BY i`,
-            )
-          ).map((row) => ({ ...row, kind: row.kind as Kind }) satisfies Message);
-          const nodes = await sql.all<Node>(`SELECT l, i, text, size FROM mem_nodes ORDER BY l, i`);
-          const row = (
-            await sql.all<{ json: string }>(`SELECT json FROM mem_views WHERE id = 1`)
-          )[0];
-          return {
-            messages,
-            nodes,
-            views: row && (JSON.parse(row.json) as PersistedViews),
-          } satisfies Snapshot;
-        }),
         restore: (snapshot) =>
           Effect.gen(function* () {
-            const count = yield* run(
-              "restore",
-              async () =>
-                (await sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM mem_messages`))[0]?.n ?? 0,
-            );
-            if (count > 0) {
+            if ((yield* messageCount) > 0) {
               return yield* new StoreError({
                 operation: "restore",
                 cause: "the store is not empty",
               });
             }
-            yield* run("restore", async () => {
-              for (const m of snapshot.messages) {
-                await sql.all(
-                  `INSERT INTO mem_messages (i, kind, text, size, date) VALUES (?, ?, ?, ?, ?)`,
-                  m.i,
-                  m.kind,
-                  m.text,
-                  m.size,
-                  m.date,
-                );
-              }
-              for (const n of snapshot.nodes) {
-                await sql.all(
-                  `INSERT OR IGNORE INTO mem_nodes (l, i, text, size) VALUES (?, ?, ?, ?)`,
-                  n.l,
-                  n.i,
-                  n.text,
-                  n.size,
-                );
-              }
-              if (snapshot.views) {
-                await sql.all(
-                  `INSERT INTO mem_views (id, json) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`,
-                  JSON.stringify(snapshot.views),
-                );
-              }
-            });
-          }),
-        saveViews: (views: PersistedViews) =>
-          run("saveViews", async () => {
-            await sql.all(
-              `INSERT INTO mem_views (id, json) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`,
-              JSON.stringify(views),
-            );
+            yield* Effect.forEach(snapshot.messages, appendMessage, { discard: true });
+            yield* Effect.forEach(snapshot.nodes, putNode, { discard: true });
+            if (snapshot.views) yield* saveViews(snapshot.views);
           }),
       });
     }),

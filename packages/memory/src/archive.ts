@@ -1,6 +1,5 @@
 import { Effect, Schema } from "effect";
 import { ArchiveError } from "./errors.ts";
-import { last } from "./tree.ts";
 import type { Message, Node, PersistedViews, Snapshot } from "./types.ts";
 
 const MessageLine = Schema.Struct({
@@ -31,9 +30,6 @@ export type Files = Readonly<Record<string, string>>;
 const MESSAGES_DIR = "main/";
 const NODES_DIR = "tree/";
 const VIEWS_FILE = "view.json";
-const ISO_DAY_LENGTH = "YYYY-MM-DD".length;
-
-const isoDay = (isoTimestamp: string) => isoTimestamp.slice(0, ISO_DAY_LENGTH);
 
 const jsonLines = (items: ReadonlyArray<unknown>) =>
   items.map((item) => `${JSON.stringify(item)}\n`).join("");
@@ -53,24 +49,6 @@ export const pageFiles = {
     jsonLines(page),
   ],
   views: (views: PersistedViews): [string, string] => [VIEWS_FILE, JSON.stringify(views)],
-};
-
-export const toFiles = (snapshot: Snapshot): Files => {
-  const files: Record<string, string> = {};
-  const appendJsonLine = (path: string, line: unknown) => {
-    files[path] = `${files[path] ?? ""}${JSON.stringify(line)}\n`;
-  };
-  const dayOfLastLoggedMessageUnder = (node: Node) => {
-    const lastLogged = Math.min(last(node.l, node.i), snapshot.messages.length - 1);
-    const message = snapshot.messages[lastLogged];
-    return message ? isoDay(message.date) : "unknown";
-  };
-  for (const m of snapshot.messages) appendJsonLine(`${MESSAGES_DIR}${isoDay(m.date)}.jsonl`, m);
-  for (const n of snapshot.nodes) {
-    appendJsonLine(`${NODES_DIR}${dayOfLastLoggedMessageUnder(n)}.jsonl`, n);
-  }
-  if (snapshot.views) files[VIEWS_FILE] = JSON.stringify(snapshot.views);
-  return files;
 };
 
 const nonEmptyLines = (text: string) => text.split("\n").filter((line) => line !== "");
@@ -94,16 +72,7 @@ export const fromFiles = (files: Files) =>
     return {
       messages,
       nodes,
-      views: views && {
-        chat: {
-          ...views.chat,
-          lines: views.chat.lines.map(([l, i]) => [l, i] as [number, number]),
-        },
-        compaction: {
-          ...views.compaction,
-          lines: views.compaction.lines.map(([l, i]) => [l, i] as [number, number]),
-        },
-      },
+      views,
     } satisfies Snapshot;
   }).pipe(
     Effect.mapError((cause) =>

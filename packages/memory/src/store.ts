@@ -25,7 +25,6 @@ export class Store extends Context.Service<
       after: { readonly l: number; readonly i: number } | undefined,
       limit: number,
     ): Effect.Effect<ReadonlyArray<Node>, StoreError>;
-    readonly snapshot: Effect.Effect<Snapshot, StoreError>;
     restore(snapshot: Snapshot): Effect.Effect<void, StoreError>;
   }
 >()("@mizook/memory/Store") {
@@ -84,11 +83,6 @@ export class Store extends Context.Service<
               .slice(0, limit),
           ),
         ),
-      snapshot: Effect.sync(() => ({
-        messages: structuredClone(messages),
-        nodes: structuredClone([...nodes.values()]),
-        views: views && structuredClone(views),
-      })),
       restore: (snapshot) =>
         messages.length > 0
           ? Effect.fail(new StoreError({ operation: "restore", cause: "the store is not empty" }))
