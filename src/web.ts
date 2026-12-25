@@ -11,6 +11,8 @@ const ENTITIES: Record<string, string> = {
   nbsp: " ",
 };
 
+const LAST_CODE_POINT = 0x10ffff;
+
 export const htmlToText = (html: string): string => {
   const mainContentOrWholePage = /<(main|article)\b[^>]*>([\s\S]*?)<\/\1>/i.exec(html)?.[2] ?? html;
   return mainContentOrWholePage
@@ -23,9 +25,9 @@ export const htmlToText = (html: string): string => {
     .replace(/<li\b[^>]*>/gi, "- ")
     .replace(/<[^>]+>/g, "")
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
-      if (code.startsWith("#x")) return String.fromCodePoint(parseInt(code.slice(2), 16));
-      if (code.startsWith("#")) return String.fromCodePoint(parseInt(code.slice(1), 10));
-      return ENTITIES[code.toLowerCase()] ?? whole;
+      if (!code.startsWith("#")) return ENTITIES[code.toLowerCase()] ?? whole;
+      const point = /^#x/i.test(code) ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return point <= LAST_CODE_POINT ? String.fromCodePoint(point) : whole;
     })
     .replace(/[ \t\f\v\u00a0]+/g, " ")
     .replace(/ *\n */g, "\n")

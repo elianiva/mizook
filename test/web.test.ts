@@ -1,5 +1,5 @@
 import { Arbitrary, Schema } from "effect";
-import { expect } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { htmlToText } from "../src/web.ts";
 import { property } from "./property.ts";
 
@@ -57,7 +57,7 @@ property(
   "decimal and hex character references, in either letter case, decode to the character they name",
   Arbitrary.all({
     code: visibleCodePoint,
-    form: Arbitrary.schema(Schema.Literals(["decimal", "hex", "HEX"])),
+    form: Arbitrary.schema(Schema.Literals(["decimal", "hex", "HEX", "XHEX"])),
   }),
   ({ code, form }) => {
     const entity =
@@ -65,8 +65,15 @@ property(
         ? `&#${code};`
         : form === "hex"
           ? `&#x${code.toString(16)};`
-          : `&#x${code.toString(16).toUpperCase()};`;
+          : `&#${form === "HEX" ? "x" : "X"}${code.toString(16).toUpperCase()};`;
     expect(htmlToText(`a${entity}b`)).toBe(`a${String.fromCodePoint(code)}b`);
+  },
+);
+
+test.each(["&#9999999;", "&#x110000;", "&#XFFFFFFFF;"])(
+  "%s names no character, so the text keeps it as written",
+  (reference) => {
+    expect(htmlToText(`a${reference}b`)).toBe(`a${reference}b`);
   },
 );
 
