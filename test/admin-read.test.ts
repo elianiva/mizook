@@ -495,7 +495,6 @@ property(
           maxFires: r.maxFires,
           cooldown: r.cooldown,
           expires: r.expires,
-          lastFired: r.lastFired,
         })),
     );
   }),

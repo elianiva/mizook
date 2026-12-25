@@ -120,7 +120,6 @@ export const IntentRow = Schema.Struct({
   maxFires: Schema.Finite,
   cooldown: Schema.Finite,
   expires: Schema.Finite,
-  lastFired: Schema.NullOr(Schema.Finite),
 });
 export type IntentRow = typeof IntentRow.Type;
 
@@ -171,7 +170,6 @@ export type AuditRow = typeof AuditRow.Type;
 
 export const ArtifactRow = Schema.Struct({
   name: Schema.String,
-  token: Schema.String,
   version: Schema.Finite,
   contentType: Schema.String,
   updated: Schema.Finite,

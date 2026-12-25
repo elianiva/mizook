@@ -258,10 +258,9 @@ export const intents = async (sql: SqlDriver): Promise<IntentRow[]> =>
       max_fires: number;
       cooldown: number;
       expires: number;
-      last_fired: number | null;
     }>(
       sql,
-      `SELECT id, description, triggers, state, fire_count, max_fires, cooldown, expires, last_fired
+      `SELECT id, description, triggers, state, fire_count, max_fires, cooldown, expires
        FROM app_intents ORDER BY id`,
     )
   ).map((intent) => ({
@@ -273,7 +272,6 @@ export const intents = async (sql: SqlDriver): Promise<IntentRow[]> =>
     maxFires: intent.max_fires,
     cooldown: intent.cooldown,
     expires: intent.expires,
-    lastFired: intent.last_fired,
   }));
 
 export const policies = async (sql: SqlDriver): Promise<PolicyRow[]> =>
