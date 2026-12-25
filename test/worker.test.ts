@@ -7,7 +7,7 @@ const { default: worker } = await import("../src/worker.ts");
 
 const TOKEN = "abcdefghijklmnopqrstuvwx";
 
-/** An R2 object, whose body can be read once. */
+/** An R2 object, whose body allows one read. */
 const stored = (contentType: string, bytes: BodyInit) => {
   const once = new Response(bytes);
   return {

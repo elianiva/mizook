@@ -339,7 +339,7 @@ export class Bot extends Context.Service<
           const name = (file.name ?? `${file.type}-${message.id}`).replaceAll(/[^\w.-]/g, "_");
           const key = `inbox/${thread.id.replaceAll(/[^\w:-]/g, "_")}/${message.id}-${name}`;
           const contentType = file.mimeType ?? "application/octet-stream";
-          // A photo sent as a file, uncompressed, is still an image the model can see.
+          // The model can also see a photo sent as an uncompressed file.
           const kind = contentType.startsWith("image/") ? "image" : file.type;
           const bytes = yield* Effect.tryPromise(async () => {
             const data = file.data ?? (await file.fetchData?.());
@@ -382,7 +382,7 @@ export class Bot extends Context.Service<
         yield* converse(thread.id, joined, message.id);
       }, Effect.scoped);
 
-      /** Why no turn may start now, or undefined while the last day's spend is under the budget. */
+      /** Why no turn may start now, or undefined while the last day's spend stays under the budget. */
       const budgetRefusal = Effect.gen(function* () {
         if (!(settings.budgetDaily > 0)) return undefined;
         const spent = yield* usage.spentSince(Date.now() - DAY_MS);

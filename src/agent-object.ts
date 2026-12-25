@@ -346,7 +346,7 @@ export class AgentObject extends DurableObject<Env> {
     return ok;
   }
 
-  /** Changes or deletes an artifact; false when there is none. */
+  /** Changes or deletes an artifact; false when no artifact has that name. */
   async artifact(who: string, name: string, action: string): Promise<boolean> {
     const audit = (ok: boolean) =>
       State.use((state) => state.audit(who, `artifact:${action}:${name}`, 0, ok));

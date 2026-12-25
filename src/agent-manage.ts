@@ -37,7 +37,7 @@ export const describeAgentAction = (a: AgentAction): string => {
 
 /**
  * Creates, changes or deletes an agent, with its model. A blank model goes back to the default,
- * and a model id the settings refuse leaves the agent as it was.
+ * and a model id the settings refuse leaves the agent unchanged.
  */
 export const changeAgent = (
   agents: Pick<
