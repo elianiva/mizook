@@ -174,7 +174,7 @@ The web chat lives at `/c`. The Worker redirects `/` to `/c`. One `WebChat` Dura
 
 The chat installs as a PWA: `/manifest.webmanifest` names it, and a service worker at `/sw.js` with scope `/c` precaches the shell, so an installed copy opens offline. The manifest and icons use the Mizook mark and brand magenta, with a maskable icon for Android and an apple-touch icon for iOS. The synced replica lives in IndexedDB, so the saved thread list and conversations stay readable without a connection and queued actions run when the connection returns. Navigations go to the network first so Cloudflare Access can still renew a session. Only a failed fetch falls back to the cached shell. A new version takes over on the next launch, after every open copy has closed.
 
-To work on the chat, run `pnpm --filter @mizook/web dev`. It proxies `/c/sync`, `/c/upload` and `/c/media` to `CHAT_API` (default `http://localhost:8788`), including the WebSocket. `pnpm run build` builds both apps and assembles `dist/` as one asset directory.
+To work on the chat, run `pnpm --filter @mizook/web dev`. It proxies `/c/sync`, `/c/live`, `/c/upload` and `/c/media` to `CHAT_API` (default `http://localhost:8788`), including the WebSockets. `pnpm run build` builds both apps and assembles `dist/` as one asset directory.
 
 ## Access
 

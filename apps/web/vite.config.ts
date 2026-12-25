@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 const WORKER_SYNC_PATH = "/c/sync";
+const WORKER_LIVE_PATH = "/c/live";
 const WORKER_UPLOAD_PATH = "/c/upload";
 const WORKER_MEDIA_PATH = "/c/media";
 const LOCAL_WORKER_URL = "http://localhost:8788";
@@ -37,6 +38,11 @@ export default defineConfig({
     ...(process.env["VITE_ALLOWED_HOSTS"] !== undefined && { allowedHosts: true as const }),
     proxy: {
       [WORKER_SYNC_PATH]: {
+        target: process.env["CHAT_API"] ?? LOCAL_WORKER_URL,
+        ws: true,
+        changeOrigin: true,
+      },
+      [WORKER_LIVE_PATH]: {
         target: process.env["CHAT_API"] ?? LOCAL_WORKER_URL,
         ws: true,
         changeOrigin: true,
