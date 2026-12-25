@@ -1,12 +1,7 @@
 import { Context, DateTime, type Duration, Effect, Layer, Semaphore } from "effect";
 import { BuiltIndex } from "./built.ts";
 import { makeCompactor } from "./compactor.ts";
-import {
-  CHAT_BUDGET,
-  COMPACTION_BUDGET,
-  MAX_PARALLEL_COMPACTION_CALLS,
-  PLACEHOLDER,
-} from "./constants.ts";
+import { CHAT_BUDGET, COMPACTION_BUDGET } from "./constants.ts";
 import { StoreError, ZoomError } from "./errors.ts";
 import { systemPrompt } from "./prompts.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -15,7 +10,7 @@ import { Summarizer } from "./summarizer.ts";
 import { byteLength, paginate } from "./text.ts";
 import { children, label, parseLabel } from "./tree.ts";
 import type { Kind, Line, Message, SearchHit, ViewBudget } from "./types.ts";
-import { render, View, type Rendered } from "./view.ts";
+import { lineText, render, View, type Rendered } from "./view.ts";
 
 export interface MemoryConfig {
   name: string;
@@ -24,13 +19,11 @@ export interface MemoryConfig {
   compactionBudget?: ViewBudget;
   concurrency?: number;
   waitFor?: Duration.Input;
-  modelTimeout?: Duration.Input;
   formatDate?: (date: Date) => string;
 }
 
 export interface TurnInput {
   readonly parts: ReadonlyArray<string>;
-  readonly markIndex: number;
   readonly text: string;
   readonly ids: ReadonlyArray<number>;
 }
@@ -40,7 +33,6 @@ export interface MemoryStats {
   readonly nodes: number;
   readonly chatLines: number;
   readonly chatBytes: number;
-  readonly compactionBytes: number;
   readonly failures: number;
 }
 
@@ -84,7 +76,7 @@ const make = Effect.fnUntraced(function* (config: MemoryConfig) {
     saved?.compaction,
   );
   const coverMessagesAfterSavedView = (v: View) => {
-    for (let i = v.end; i < total; i++) v.append(0, i);
+    for (let i = v.end; i < total; i++) v.append(i);
   };
   coverMessagesAfterSavedView(chatView);
   coverMessagesAfterSavedView(compactionView);
@@ -139,16 +131,12 @@ const make = Effect.fnUntraced(function* (config: MemoryConfig) {
     return store.saveViews({ chat: chatView.state(), compaction: compactionView.state() });
   });
 
-  const scheduler = new Scheduler(
-    built,
-    () => total,
-    config.concurrency ?? MAX_PARALLEL_COMPACTION_CALLS,
-  );
+  const scheduler = new Scheduler(built, () => total, config.concurrency);
   const compactor = yield* makeCompactor({
     scheduler,
     system,
     summarizer,
-    timeout: config.modelTimeout ?? DEFAULT_MODEL_TIMEOUT,
+    timeout: DEFAULT_MODEL_TIMEOUT,
     message,
     nodeText,
     compactionView: (boundary) => renderLines(compactionView.builtPrefix(boundary)),
@@ -176,8 +164,8 @@ const make = Effect.fnUntraced(function* (config: MemoryConfig) {
         date,
       } satisfies Message);
       total++;
-      chatView.append(0, i);
-      compactionView.append(0, i);
+      chatView.append(i);
+      compactionView.append(i);
       ids.push(i);
       yield* rebalanceAndSave;
     }
@@ -201,16 +189,13 @@ const make = Effect.fnUntraced(function* (config: MemoryConfig) {
       return yield* new ZoomError({ reason: `zoom(${id}, ${n}): the chat has ${total} messages` });
     }
     const lines = yield* Effect.forEach(children(l, i), (c) =>
-      Effect.map(
-        maybeNodeText(c.l, c.i),
-        (text) => `${label(c.l, c.i)}|${(text ?? PLACEHOLDER).replace(/\n/g, " ")}`,
-      ),
+      Effect.map(maybeNodeText(c.l, c.i), (text) => lineText(c.l, c.i, text)),
     );
     return lines.join("\n");
   });
 
   yield* exclusive(rebalanceAndSave);
-  scheduler.init();
+  scheduler.recoverReadyMergesFromBuiltNodes();
   yield* compactor.kick;
 
   return Memory.of({
@@ -239,7 +224,6 @@ const make = Effect.fnUntraced(function* (config: MemoryConfig) {
           const parts = [...rendered.blocks, tail];
           return {
             parts,
-            markIndex: rendered.markIndex,
             text: parts.join(""),
             ids,
           } satisfies TurnInput;
@@ -266,7 +250,6 @@ const make = Effect.fnUntraced(function* (config: MemoryConfig) {
       nodes: [...built.entries()].length,
       chatLines: chatView.lines.length,
       chatBytes: chatView.bytes(),
-      compactionBytes: compactionView.bytes(),
       failures: scheduler.failures,
     })),
 

@@ -37,7 +37,6 @@ export const fakeSummarizer = (
           const n = model.requests.push(request) - 1;
           model.inflight++;
           model.maxInflight = Math.max(model.maxInflight, model.inflight);
-          yield* Effect.addFinalizer(() => Effect.void).pipe(Effect.scoped);
           if (options.delayMs) yield* Effect.sleep(options.delayMs);
           model.inflight--;
           const override = options.reply?.(request, n);

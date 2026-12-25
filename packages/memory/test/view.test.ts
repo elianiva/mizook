@@ -72,7 +72,7 @@ property(
     let states: States = null;
     for (let t = 0; t < messages; t++) {
       states = push(t, states);
-      view.append(0, t);
+      view.append(t);
       const target = starts(states).length;
       while (view.lines.length > target) {
         if (!view.mergeOne(t + 1)) return false;
@@ -146,7 +146,7 @@ property(
     for (let t = 0; t < messages; t++) {
       const pendingBefore = view.pending;
       const previous = view.lines.map((line) => ({ ...line }));
-      view.append(0, t);
+      view.append(t);
       const bytesAfterAppend = view.bytes();
       const merged = view.shrink(t + 1);
       const bytes = view.bytes();
@@ -180,7 +180,7 @@ property(
     let everOverHi = false;
     for (let i = 0; i < messages; i++) {
       built.set(0, i, size);
-      view.append(0, i);
+      view.append(i);
       everOverHi ||= view.bytes() > hi;
       expect(view.shrink(i + 1)).toEqual([]);
       expect(view.pending).toBe(everOverHi);

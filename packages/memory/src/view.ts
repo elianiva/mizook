@@ -40,8 +40,8 @@ export class View {
     return total;
   }
 
-  append(l: number, i: number): void {
-    this.lines.push({ l, i });
+  append(i: number): void {
+    this.lines.push({ l: 0, i });
   }
 
   mergeOne(total: number): Line | undefined {
@@ -127,12 +127,12 @@ function findLineCovering(sortedDisjointLines: readonly Line[], message: number)
 
 export interface Rendered {
   blocks: string[];
-  markIndex: number;
   closing: string;
   text: string;
 }
 
-const NO_WHOLE_BLOCK = -1;
+export const lineText = (l: number, i: number, text: string | undefined): string =>
+  `${label(l, i)}|${(text ?? PLACEHOLDER).replace(/\n/g, " ")}`;
 
 export function render(
   lines: ReadonlyArray<{ l: number; i: number; text: string | undefined }>,
@@ -140,17 +140,14 @@ export function render(
   const blocks: string[] = [];
   let block = "<chat>\n";
   let count = 0;
-  let markIndex = NO_WHOLE_BLOCK;
   for (const line of lines) {
-    const text = (line.text ?? PLACEHOLDER).replace(/\n/g, " ");
-    block += `${label(line.l, line.i)}|${text}\n`;
+    block += `${lineText(line.l, line.i, line.text)}\n`;
     if (++count % VIEW_LINES_PER_CACHE_BLOCK === 0) {
       blocks.push(block);
-      markIndex = blocks.length - 1;
       block = "";
     }
   }
   if (block !== "") blocks.push(block);
   const closing = "</chat>";
-  return { blocks, markIndex, closing, text: blocks.join("") + closing };
+  return { blocks, closing, text: blocks.join("") + closing };
 }

@@ -22,8 +22,8 @@ export class Scheduler {
     private readonly maxStartedUnbuiltLeaves = MAX_UNBUILT_LEAVES_BEFORE_NEXT_LEAF,
   ) {}
 
-  init(): void {
-    this.recoverReadyMergesFromBuiltNodes();
+  recoverReadyMergesFromBuiltNodes(): void {
+    for (const { l, i } of this.built.entries()) this.enqueueParentIfSiblingBuilt(l, i);
   }
 
   next(): Task | undefined {
@@ -72,10 +72,6 @@ export class Scheduler {
 
   idle(): boolean {
     return this.running === 0 && this.peek() === undefined;
-  }
-
-  private recoverReadyMergesFromBuiltNodes(): void {
-    for (const { l, i } of this.built.entries()) this.enqueueParentIfSiblingBuilt(l, i);
   }
 
   private skipBuiltLeaves(): void {

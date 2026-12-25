@@ -25,16 +25,16 @@ function endAtLineBreakNearEnd(page: string): string {
   return nearEnd ? page.slice(0, lineBreak + 1) : page;
 }
 
-export function paginate(text: string, maxBytesPerPage: number = MAX_MESSAGE_BYTES): string[] {
-  if (byteLength(text) <= maxBytesPerPage) return [text];
+export function paginate(text: string): string[] {
+  if (byteLength(text) <= MAX_MESSAGE_BYTES) return [text];
   const pagesThatJoinBackToText: string[] = [];
   let rest = text;
-  while (byteLength(rest) > maxBytesPerPage) {
-    const page = endAtLineBreakNearEnd(takeBytes(rest, maxBytesPerPage));
+  while (byteLength(rest) > MAX_MESSAGE_BYTES) {
+    const page = endAtLineBreakNearEnd(takeBytes(rest, MAX_MESSAGE_BYTES));
     pagesThatJoinBackToText.push(page);
     rest = rest.slice(page.length);
   }
-  if (rest.length > 0) pagesThatJoinBackToText.push(rest);
+  pagesThatJoinBackToText.push(rest);
   return pagesThatJoinBackToText;
 }
 
