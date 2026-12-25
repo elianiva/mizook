@@ -3,7 +3,7 @@ import { WebChat } from "@mizook/chat-sync";
 import { ProtocolError } from "@yielded/sync";
 import { Cloudflare } from "@yielded/sync-platform-cloudflare";
 import type { Env } from "./env.ts";
-import { artifactHeaders, renderArtifact } from "./artifact-render.ts";
+import { artifactHeaders, kindOf, renderArtifact } from "./artifact-render.ts";
 import { DATA_KEY, dataKey, dataPrefix, MAX_KEYS } from "./artifact-data.ts";
 import { hookTokenValid } from "./hooks.ts";
 import { routeOf } from "./route.ts";
@@ -168,12 +168,15 @@ export default {
         return new Response("Not found", { status: 404 });
       }
       const type = object.httpMetadata?.contentType ?? "text/plain; charset=utf-8";
+      const headers = artifactHeaders(type);
+      // R2 gives a body once, so a file goes out as it came instead of through its text.
+      if (kindOf(type) === "file") return new Response(object.body, { headers });
       const page = renderArtifact(type, await object.text(), {
         name: object.customMetadata?.name ?? "page",
         origin: new URL(request.url).origin,
         token: artifact[1]!,
       });
-      return new Response(page ?? object.body, { headers: artifactHeaders(type) });
+      return new Response(page, { headers });
     }
 
     const data = ARTIFACT_DATA_PATH.exec(pathname);
