@@ -41,12 +41,12 @@ const decodeJson = <S extends Schema.Decoder<unknown>>(schema: S, part: string) 
     ),
   ) as Effect.Effect<S["Type"], AccessDenied>;
 
-export interface AccessConfig {
+interface AccessConfig {
   readonly teamDomain: string;
   readonly aud: string;
 }
 
-export interface Verifier {
+interface Verifier {
   readonly verify: (token: string | null) => Effect.Effect<string, AccessDenied>;
 }
 

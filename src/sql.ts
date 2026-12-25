@@ -16,7 +16,7 @@ export const sqlStorageDriver = (sql: SqlStorage): SqlDriver => ({
  * One schema change. A step that a database may already have, because it ran before migrations
  * were recorded, names the error that means so, and that error counts as applied.
  */
-export type MigrationStep = string | { readonly sql: string; readonly tolerate: string };
+type MigrationStep = string | { readonly sql: string; readonly tolerate: string };
 
 const errorMentions = (cause: unknown, text: string) =>
   (cause instanceof Error ? cause.message : String(cause)).includes(text);

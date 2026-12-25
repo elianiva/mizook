@@ -9,7 +9,7 @@ import type { Action, Spec } from "./schedule.ts";
 import { Web } from "./search.ts";
 import { sha256 } from "./web.ts";
 
-export const FIRES_PER_HOUR = 20;
+const FIRES_PER_HOUR = 20;
 
 const MAX_RUN_ERROR_CHARS = 1_000;
 const MAX_RUN_OUTPUT_CHARS = 4_000;
@@ -33,7 +33,7 @@ export class Targets extends Context.Service<
   }
 >()("mizook/Targets") {}
 
-export type Fired =
+type Fired =
   | { readonly status: "succeeded"; readonly output: string }
   | { readonly status: "skipped"; readonly output: string }
   | { readonly status: "failed"; readonly error: string };

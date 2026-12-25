@@ -9,19 +9,19 @@ import { Media, mediaText } from "./media.ts";
 import { Web } from "./search.ts";
 import { defineTool, described } from "./tool.ts";
 
-export const FileReadArgs = Schema.Struct({
+const FileReadArgs = Schema.Struct({
   key: described(Schema.String, "The key from an [attached …] note in a message."),
 });
 
-export const WebSearchArgs = Schema.Struct({
+const WebSearchArgs = Schema.Struct({
   query: described(Schema.String, "What to search for, as keywords or a short question."),
 });
 
-export const WebFetchArgs = Schema.Struct({
+const WebFetchArgs = Schema.Struct({
   url: described(Schema.String, "The http(s) URL to read."),
 });
 
-export const BrowserReadArgs = Schema.Struct({
+const BrowserReadArgs = Schema.Struct({
   url: described(Schema.String, "The public http(s) page to render."),
 });
 

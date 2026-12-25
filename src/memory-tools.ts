@@ -18,7 +18,7 @@ export const DateArgs = Schema.Struct({
   id: described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), "The message id."),
 });
 
-export const SearchArgs = Schema.Struct({
+const SearchArgs = Schema.Struct({
   query: described(Schema.String, "Words to find in the log, exact enough to be useful."),
   limit: Schema.optionalKey(
     described(

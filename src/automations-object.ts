@@ -15,7 +15,7 @@ import type { Action, Spec } from "./schedule.ts";
 import { Web } from "./search.ts";
 import { Sql, sqlStorageDriver } from "./sql.ts";
 
-export type AutomationChange = { ok: true; automation: Automation } | { ok: false; error: string };
+type AutomationChange = { ok: true; automation: Automation } | { ok: false; error: string };
 
 export class AutomationsObject extends DurableObject<Env> {
   private readonly runtime;

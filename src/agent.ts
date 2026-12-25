@@ -29,7 +29,7 @@ import { State, type PendingTurn, type ThreadLine } from "./state.ts";
 
 export type AgentError = DurableError | StoreError | StateError;
 
-export interface Incoming {
+interface Incoming {
   readonly chatId: string;
   readonly text: string;
   readonly where?: string;

@@ -5,7 +5,7 @@ import { BlobError } from "./errors.ts";
  * Every part of a streamed upload but the last has this size: R2 takes at least 5 MiB a part and
  * the same size for all but the last.
  */
-export const UPLOAD_PART_BYTES = 8 * 1024 * 1024;
+const UPLOAD_PART_BYTES = 8 * 1024 * 1024;
 
 export interface Blob {
   readonly body: Uint8Array;
@@ -13,7 +13,7 @@ export interface Blob {
   readonly meta: Readonly<Record<string, string>>;
 }
 
-export interface PutOptions {
+interface PutOptions {
   readonly contentType?: string;
   readonly meta?: Record<string, string>;
 }

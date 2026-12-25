@@ -15,7 +15,7 @@ import type { Spec } from "./schedule.ts";
 import { Skills } from "./skills.ts";
 import { defineTool, described } from "./tool.ts";
 
-export const AutomationCreateArgs = Schema.Struct({
+const AutomationCreateArgs = Schema.Struct({
   trigger: described(
     Schema.Literals(["once", "cron", "watch", "webhook"]),
     "once: one time. cron: on a recurring schedule. watch: poll a URL and fire only when it changes. webhook: fire when something POSTs to the link it gives back.",

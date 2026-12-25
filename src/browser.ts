@@ -2,7 +2,7 @@ import { Context, Effect, Layer } from "effect";
 import { Base64 } from "effect/encoding";
 import { BrowserError } from "./errors.ts";
 
-export interface BrowserPage {
+interface BrowserPage {
   readonly url: string;
   readonly title: string | undefined;
   readonly text: string;

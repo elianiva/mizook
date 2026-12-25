@@ -23,7 +23,7 @@ const Update = Schema.Struct({
 
 const decodeUpdate = Schema.decodeUnknownEffect(Schema.fromJsonString(Update));
 
-export interface Routing {
+interface Routing {
   readonly place: string;
   readonly command: string | undefined;
   readonly agentId: string | undefined;

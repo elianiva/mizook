@@ -6,7 +6,7 @@ import { ToolError } from "./errors.ts";
 import { Self } from "./host.ts";
 import { defineTool, described } from "./tool.ts";
 
-export const ArtifactPublishArgs = Schema.Struct({
+const ArtifactPublishArgs = Schema.Struct({
   name: described(
     Schema.String,
     "File name: lowercase letters, digits, dots and dashes. Publishing the same name again adds a version; the link stays the same.",
@@ -32,7 +32,7 @@ export const ArtifactPublishArgs = Schema.Struct({
   ),
 });
 
-export const ArtifactDataArgs = Schema.Struct({
+const ArtifactDataArgs = Schema.Struct({
   name: described(Schema.String, "The artifact's name."),
   action: described(
     Schema.Literals(["list", "get", "set", "delete"]),
@@ -42,11 +42,11 @@ export const ArtifactDataArgs = Schema.Struct({
   value: Schema.optionalKey(described(Schema.String, "set: the value, as JSON text.")),
 });
 
-export const ArtifactHistoryArgs = Schema.Struct({
+const ArtifactHistoryArgs = Schema.Struct({
   name: described(Schema.String, "The artifact's name."),
 });
 
-export const ArtifactRestoreArgs = Schema.Struct({
+const ArtifactRestoreArgs = Schema.Struct({
   name: described(Schema.String, "The artifact's name."),
   version: described(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -54,7 +54,7 @@ export const ArtifactRestoreArgs = Schema.Struct({
   ),
 });
 
-export const ArtifactDeleteArgs = Schema.Struct({
+const ArtifactDeleteArgs = Schema.Struct({
   name: described(Schema.String, "The artifact's name, from artifacts.list."),
 });
 

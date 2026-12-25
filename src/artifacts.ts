@@ -21,7 +21,7 @@ const Row = Schema.Struct({
   visibility: Schema.Literals(["public", "private"]),
 });
 
-export type Visibility = "public" | "private";
+type Visibility = "public" | "private";
 
 export interface Artifact {
   readonly name: string;

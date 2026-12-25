@@ -18,7 +18,7 @@ export const kindOf = (contentType: string): Kind => {
   return "file";
 };
 
-export const CDNS = [
+const CDNS = [
   "https://cdn.jsdelivr.net",
   "https://unpkg.com",
   "https://cdnjs.cloudflare.com",
@@ -70,9 +70,9 @@ const clipToOneLine = (text: string, max: number): string => {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
 };
 
-export const FONT_LINK = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">`;
+const FONT_LINK = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">`;
 
-export const BASE_CSS = `
+const BASE_CSS = `
 :root{color-scheme:light dark;--bg:oklch(100% 0 0);--subtle:oklch(98.6% .008 343);--fg:oklch(28.4% .109 3.9);--muted:oklch(54.2% .034 322.5);--line:oklch(93% .03 343);--line-strong:oklch(84% .06 343);--accent:oklch(52.5% .223 4);--accent-soft:oklch(89.9% .061 343);--tint:oklch(95.5% .03 343);--code:oklch(97% .012 343);--measure:48rem;--text-sm:.875rem;--text-base:1.0625rem;--text-lg:1.25rem;--text-xl:1.6rem;--text-2xl:clamp(2.25rem,7vw,3.25rem);--space-1:.5rem;--space-2:1rem;--space-3:2rem;--space-4:4rem;--font:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
 @media (prefers-color-scheme:dark){:root{--bg:oklch(14% .008 340);--subtle:oklch(17% .012 340);--fg:oklch(94% .02 343);--muted:oklch(70% .03 330);--line:oklch(25% .02 340);--line-strong:oklch(35% .03 340);--accent:oklch(76% .15 350);--accent-soft:oklch(32% .08 350);--tint:oklch(25% .06 350);--code:oklch(19% .012 340)}}
 *,*::before,*::after{box-sizing:border-box;border-radius:0 !important}

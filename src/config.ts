@@ -3,7 +3,7 @@ import { Config, ConfigProvider, Context, Effect, Layer, Redacted } from "effect
 const NOBODY_ALLOWED = "";
 const NO_DAILY_BUDGET_LIMIT = 0;
 
-export const AppConfig = Config.all({
+const AppConfig = Config.all({
   botToken: Config.Redacted("BOT_TOKEN"),
   webhookSecret: Config.Redacted("MIZOOK_WEBHOOK_SECRET"),
   apiKey: Config.Redacted("OPENCODE_API_KEY"),

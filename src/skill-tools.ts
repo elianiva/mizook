@@ -4,7 +4,7 @@ import { GlobalSkills } from "./host.ts";
 import { describeSkill, Skills, skillText } from "./skills.ts";
 import { defineTool, described } from "./tool.ts";
 
-export const SkillArgs = Schema.Struct({
+const SkillArgs = Schema.Struct({
   action: described(
     Schema.Literals(["list", "read", "save", "delete"]),
     "list: names and descriptions. read: the full procedure. save: create or replace. delete: remove it.",

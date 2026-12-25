@@ -8,7 +8,7 @@ export interface ExtractInput {
   readonly name: string;
 }
 
-export interface Extracted {
+interface Extracted {
   readonly kind: "transcript" | "description" | "document";
   readonly text: string;
 }

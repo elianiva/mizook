@@ -30,7 +30,7 @@ interface Sniffed {
  * inline, or `undefined` for any other bytes. The bytes decide the type, since
  * a provider refuses an image whose declared type is wrong.
  */
-export const sniffImage = (bytes: Uint8Array): Sniffed | undefined => {
+const sniffImage = (bytes: Uint8Array): Sniffed | undefined => {
   if (bytes.length < 30) return undefined;
   if (ascii(bytes, 1, 3) === "PNG" && ascii(bytes, 12, 4) === "IHDR")
     return { type: "image/png", width: u32be(bytes, 16), height: u32be(bytes, 20) };

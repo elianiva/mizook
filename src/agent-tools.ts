@@ -5,12 +5,12 @@ import { ToolError } from "./errors.ts";
 import { Agents, agentSlug, describeProfile, ProfileStore, Self } from "./host.ts";
 import { defineTool, described } from "./tool.ts";
 
-export const AskAgentArgs = Schema.Struct({
+const AskAgentArgs = Schema.Struct({
   agent: described(Schema.String, "The other agent's slug, from agents.manage list."),
   question: described(Schema.String, "What to ask. It answers from its own memory, read-only."),
 });
 
-export const AgentManageArgs = Schema.Struct({
+const AgentManageArgs = Schema.Struct({
   action: described(
     Schema.Literals(["list", "create", "update", "delete"]),
     "list: every agent with its role and tools. create, update and delete ask the user to approve first.",
@@ -44,7 +44,7 @@ export const AgentManageArgs = Schema.Struct({
   model: Schema.optionalKey(described(Schema.String, "Its model id, as /model takes.")),
 });
 
-export const ProfileArgs = Schema.Struct({
+const ProfileArgs = Schema.Struct({
   action: described(
     Schema.Literals(["get", "update"]),
     "get: read the profile. update: change the fields you give and keep the rest.",

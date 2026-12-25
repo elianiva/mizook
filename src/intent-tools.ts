@@ -4,7 +4,7 @@ import { ToolError } from "./errors.ts";
 import { describeIntent, Intents } from "./intents.ts";
 import { defineTool, described } from "./tool.ts";
 
-export const IntentArgs = Schema.Struct({
+const IntentArgs = Schema.Struct({
   action: described(
     Schema.Literals(["create", "list", "cancel"]),
     "create: wait for a future message. list: show what is armed. cancel: stop one.",

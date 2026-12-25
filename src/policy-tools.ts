@@ -6,7 +6,7 @@ import { Executor, pausedExecution } from "./executor.ts";
 import { describePolicy, Policies } from "./policies.ts";
 import { defineTool, described } from "./tool.ts";
 
-export const PolicyArgs = Schema.Struct({
+const PolicyArgs = Schema.Struct({
   action: described(
     Schema.Literals(["list", "add", "remove"]),
     "list: every rule. add: save a rule. remove: delete one by id.",
@@ -28,7 +28,7 @@ export const PolicyArgs = Schema.Struct({
   ),
 });
 
-export const ExecutorArgs = Schema.Struct({
+const ExecutorArgs = Schema.Struct({
   tool: Schema.Literals(["skills", "search", "describe", "call", "execute"]),
   input: Schema.Record(Schema.String, Schema.Unknown),
 });

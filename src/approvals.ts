@@ -33,7 +33,7 @@ const toApproval = (r: typeof Row.Type): Approval => ({
   action: r.action,
 });
 
-export const APPROVAL_TTL_MS = 30 * 60_000;
+const APPROVAL_TTL_MS = 30 * 60_000;
 
 export class Approvals extends Context.Service<
   Approvals,

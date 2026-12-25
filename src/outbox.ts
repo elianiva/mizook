@@ -3,10 +3,7 @@ import { ToolError } from "./errors.ts";
 import { State } from "./state.ts";
 import type { StateError } from "./errors.ts";
 
-export type Sink = (
-  threadId: string,
-  text: string,
-) => Effect.Effect<void, { readonly message: string }>;
+type Sink = (threadId: string, text: string) => Effect.Effect<void, { readonly message: string }>;
 
 const BASE_TYPING_PAUSE_MS = 300;
 const TYPING_MS_PER_CHARACTER = 25;

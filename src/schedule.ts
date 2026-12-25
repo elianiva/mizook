@@ -2,7 +2,7 @@ import { Cron } from "croner";
 import { Effect, Schema } from "effect";
 import { ScheduleError } from "./errors.ts";
 
-export const MIN_WATCH_MINUTES = 5;
+const MIN_WATCH_MINUTES = 5;
 
 export const Spec = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("once"), at: Schema.String }),

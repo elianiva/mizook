@@ -22,14 +22,14 @@ import { fileTools, webTools } from "./web-tools.ts";
 const jsonSchemaForPiAi = (schema: Schema.Constraint): object =>
   Schema.toJsonSchemaDocument(schema).schema;
 
-export const SendToUserArgs = Schema.Struct({
+const SendToUserArgs = Schema.Struct({
   messages: described(
     Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
     "The bubbles to send, in order. Each is one short message, like one text from a person. Several short bubbles beat one long block.",
   ),
 });
 
-export const ExecuteArgs = Schema.Struct({
+const ExecuteArgs = Schema.Struct({
   code: described(
     Schema.String,
     "The body of an async JavaScript function. Call tools with await tools.<namespace>.<name>(input), find one with search(query), and return what you need to read. console.log output comes back too.",

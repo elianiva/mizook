@@ -19,10 +19,7 @@ import { WebThreads } from "./threads.ts";
 const UPLOADED_IMAGE = /^inbox\/web\/[\w-]+\.(?:png|jpe?g|webp|gif|avif)$/;
 
 /** Why a send cannot be taken, or undefined when it can. */
-export const sendRefusal = (
-  text: string,
-  attachments: ReadonlyArray<Attachment>,
-): string | undefined => {
+const sendRefusal = (text: string, attachments: ReadonlyArray<Attachment>): string | undefined => {
   if (text === "" && attachments.length === 0) return "Say something first.";
   if (text.length > MAX_MESSAGE_CHARS) return "That message is too long.";
   if (attachments.length > MAX_ATTACHMENTS) return `Up to ${MAX_ATTACHMENTS} images at a time.`;

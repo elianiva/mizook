@@ -60,7 +60,7 @@ export const catalogText = (list: ReadonlyArray<string> | undefined): string =>
     )
     .join("\n");
 
-export const formatResult = (result: CodeMode.Result): string => {
+const formatResult = (result: CodeMode.Result): string => {
   const logs = result.logs?.length ? `\n\nLogs:\n${result.logs.join("\n")}` : "";
   if (!result.ok) {
     const { kind, message, location, suggestions } = result.error;

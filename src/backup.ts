@@ -12,7 +12,7 @@ import { Self } from "./host.ts";
 import { State } from "./state.ts";
 import { tarEnd, tarEntry, unpackTar } from "./tar.ts";
 
-export type BackupError = ArchiveError | BlobError | StateError | StoreError | ToolError;
+type BackupError = ArchiveError | BlobError | StateError | StoreError | ToolError;
 
 const BACKUPS_KEPT = 14;
 const HOUR_MS = 3_600_000;

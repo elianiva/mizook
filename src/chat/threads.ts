@@ -28,10 +28,10 @@ const toMessage = (row: typeof Row.Type): ChatMessage => ({
 });
 
 /** How many messages a thread opens with; older ones load as the reader scrolls up. */
-export const PAGE = 60;
+const PAGE = 60;
 const COLUMNS = `id, role, text, at, request_id, attachments, turn_id, activity, error`;
 
-export type NewMessage = Omit<ChatMessage, "id">;
+type NewMessage = Omit<ChatMessage, "id">;
 
 /** Each web thread's transcript, kept by the agent that answers in it. */
 export class WebThreads extends Context.Service<

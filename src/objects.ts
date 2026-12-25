@@ -8,7 +8,7 @@ import type { Hub } from "./hub.ts";
  * result. Derived from the class, so callers cannot drift from it. Cloudflare's own stub type
  * splits a union result into a union of promises, which no caller can await as one type.
  */
-export type Remote<T> = {
+type Remote<T> = {
   readonly [K in keyof T as T[K] extends (...args: never) => unknown ? K : never]: T[K] extends (
     ...args: infer A
   ) => infer R
