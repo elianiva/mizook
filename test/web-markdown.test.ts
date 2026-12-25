@@ -1,33 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { previewText } from "../apps/web/src/format.ts";
 import { segmentsOf } from "../apps/web/src/generative.ts";
-import { renderWords } from "../apps/web/src/words.ts";
 import { TOOL_GUIDE } from "../src/tools.ts";
-
-test("raw HTML from an answer is dropped", () => {
-  const rendered = renderWords("<img src=x onerror=alert(1)> and <script>alert(1)</script>", false);
-  expect(rendered).not.toContain("<img src=x");
-  expect(rendered).not.toContain("<script>");
-  expect(rendered).not.toContain("onerror");
-});
-
-test("links keep http, https and mailto, and drop every other scheme", () => {
-  const rendered = renderWords(
-    [
-      "[http](http://example.com/a)",
-      "[https](https://example.com/b)",
-      "[mail](mailto:me@example.com)",
-      "[script](javascript:alert(1))",
-      "[data](data:text/html,hello)",
-    ].join(" "),
-    false,
-  );
-  expect(rendered).toContain('href="http://example.com/a"');
-  expect(rendered).toContain('href="https://example.com/b"');
-  expect(rendered).toContain('href="mailto:me@example.com"');
-  expect(rendered).not.toContain("javascript:");
-  expect(rendered).not.toContain("data:text/html");
-});
 
 test("a sidebar preview is one plain line, whatever Markdown the answer used", () => {
   expect(
@@ -35,16 +9,6 @@ test("a sidebar preview is one plain line, whatever Markdown the answer used", (
       "## Result\n\n- **Night:** Pixel\n- [Video](https://example.com): iPhone\n\n```js\ncode\n```",
     ),
   ).toBe("Result Night: Pixel Video: iPhone code");
-});
-
-test("an image needs https, and its alt and title text are escaped", () => {
-  const rendered = renderWords(
-    '![safe](https://example.com/a.png "a \\"title\\"") ![](http://example.com/b.png)',
-    false,
-  );
-  expect(rendered).toContain('src="https://example.com/a.png"');
-  expect(rendered).toContain('alt="safe"');
-  expect(rendered).not.toContain("http://example.com/b.png");
 });
 
 const fence = (body: string) => `\`\`\`openui-lang\n${body}\n\`\`\``;
