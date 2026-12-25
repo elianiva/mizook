@@ -10,7 +10,7 @@ the agents. A fresh install has two: `mizook`, the default, and `web`, the defau
 `telegram:<chat>:<topic>`, or a web thread, `web:<id>`. Turns, replies, approvals and `/stop` are
 keyed by place, so one agent can answer in several places at once.
 
-**Web thread** — one conversation in the web chat. The Hub keeps its title, preview and agent. The
+**Web thread** — one conversation in the web chat. `WebChat` keeps its title, preview and agent. The
 agent keeps its transcript in `web_messages`, keyed by the `web:<id>` place. Every web thread that
 uses `web` shares that agent's one memory.
 
