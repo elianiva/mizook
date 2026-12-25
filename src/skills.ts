@@ -36,6 +36,13 @@ export interface Skill {
   readonly pinned: boolean;
 }
 
+/** One line of a skill list; `scope` labels whose skill it names. */
+export const describeSkill = (skill: Skill, scope?: string): string =>
+  `- ${skill.name}${scope === undefined ? "" : ` (${scope})`}: ${skill.description}${skill.pinned ? " (pinned)" : ""}`;
+
+export const skillText = (skill: Skill): string =>
+  `# ${skill.name}\n${skill.description}\n\n${skill.body}`;
+
 const Row = Schema.Struct({
   name: Schema.String,
   description: Schema.String,

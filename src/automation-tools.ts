@@ -2,8 +2,14 @@ import { Effect, Schema } from "effect";
 import type { Automation } from "./automations.ts";
 import { Settings } from "./config.ts";
 import { ScheduleError, ToolError } from "./errors.ts";
-import { formatDate } from "./format.ts";
-import { Agents, agentSlug, AutomationsClient, GlobalSkills, Self } from "./host.ts";
+import {
+  type AgentInfo,
+  Agents,
+  agentSlug,
+  AutomationsClient,
+  GlobalSkills,
+  Self,
+} from "./host.ts";
 import { describeAutomation } from "./runner.ts";
 import type { Spec } from "./schedule.ts";
 import { Skills } from "./skills.ts";
@@ -111,15 +117,9 @@ const agentIdBySlugDefaultingToSelf = (slug: string | undefined) =>
     return found.id;
   });
 
-const oneLineWithWebhookLink = (a: Automation) =>
+const oneLineWithWebhookLink = (a: Automation, agents: ReadonlyArray<AgentInfo>) =>
   Effect.gen(function* () {
-    const { timezone } = yield* Settings;
-    const agents = yield* (yield* Agents).all;
-    const line = describeAutomation(
-      a,
-      (at) => formatDate(new Date(at), timezone),
-      (id) => `/${agents.find((x) => x.id === id)?.slug ?? id}`,
-    );
+    const line = describeAutomation(a, agents, (yield* Settings).timezone);
     return a.spec.kind === "webhook"
       ? `${line}\n  link: ${yield* (yield* AutomationsClient).hookUrl(a.id)}`
       : line;
@@ -182,7 +182,7 @@ export const automationTools = [
         const spec = yield* specOf(a, (yield* Settings).timezone);
         const action = yield* actionOf(a, place);
         const made = yield* (yield* AutomationsClient).create(spec, action);
-        return `Automation made. ${yield* oneLineWithWebhookLink(made)}`;
+        return `Automation made. ${yield* oneLineWithWebhookLink(made, yield* (yield* Agents).all)}`;
       }),
   }),
   defineTool({
@@ -196,7 +196,8 @@ export const automationTools = [
         const self = yield* Self;
         const all = yield* (yield* AutomationsClient).list(self.id);
         if (all.length === 0) return "No automations.";
-        return (yield* Effect.forEach(all, oneLineWithWebhookLink)).join("\n");
+        const agents = yield* (yield* Agents).all;
+        return (yield* Effect.forEach(all, (a) => oneLineWithWebhookLink(a, agents))).join("\n");
       }),
   }),
   defineTool({

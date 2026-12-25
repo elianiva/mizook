@@ -15,7 +15,7 @@ import {
 import { describeIntent, Intents } from "./intents.ts";
 import { describePolicy, Policies } from "./policies.ts";
 import { describeAutomation } from "./runner.ts";
-import { Skills } from "./skills.ts";
+import { describeSkill, Skills, skillText } from "./skills.ts";
 import { isSettingKey, State, type SettingKey } from "./state.ts";
 import type { StateError } from "./errors.ts";
 import { Usage } from "./usage.ts";
@@ -132,11 +132,9 @@ export class Commands extends Context.Service<
             if (verb === "") {
               const mine = yield* skills.list;
               const shared = yield* globalSkills.list;
-              const line = (s: (typeof mine)[number], scope: string) =>
-                `- ${s.name}${scope}: ${s.description}${s.pinned ? " (pinned)" : ""}`;
               const all = [
-                ...mine.map((s) => line(s, "")),
-                ...shared.map((s) => line(s, " (global)")),
+                ...mine.map((skill) => describeSkill(skill)),
+                ...shared.map((skill) => describeSkill(skill, "global")),
               ];
               return all.length === 0 ? "No skills yet." : all.join("\n");
             }
@@ -145,7 +143,7 @@ export class Commands extends Context.Service<
             const skill = own ?? (yield* globalSkills.get(name));
             const store = own ? skills : globalSkills;
             if (!skill) return `No skill "${name}".`;
-            if (verb === "show") return `# ${skill.name}\n${skill.description}\n\n${skill.body}`;
+            if (verb === "show") return skillText(skill);
             if (verb === "delete") {
               return (yield* store.remove(name))
                 ? `Deleted skill "${name}".`
@@ -233,15 +231,7 @@ export class Commands extends Context.Service<
             const all = yield* automations.list();
             return all.length === 0
               ? "No automations."
-              : all
-                  .map((a) =>
-                    describeAutomation(
-                      a,
-                      (at) => formatDate(new Date(at), settings.timezone),
-                      (agentId) => `/${everyAgent.find((x) => x.id === agentId)?.slug ?? agentId}`,
-                    ),
-                  )
-                  .join("\n");
+              : all.map((a) => describeAutomation(a, everyAgent, settings.timezone)).join("\n");
           }
           case "profile": {
             if (arg === "reset") {

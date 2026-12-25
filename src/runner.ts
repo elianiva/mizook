@@ -2,6 +2,8 @@ import { clipToolOutput } from "@mizook/memory";
 import { Context, DateTime, Effect, Layer } from "effect";
 import { Automations, type Automation } from "./automations.ts";
 import { ActionError, type ScheduleError, type StateError } from "./errors.ts";
+import { formatDate } from "./format.ts";
+import type { AgentInfo } from "./host.ts";
 import { Runs } from "./runs.ts";
 import type { Action, Spec } from "./schedule.ts";
 import { Web } from "./search.ts";
@@ -36,12 +38,14 @@ export type Fired =
   | { readonly status: "skipped"; readonly output: string }
   | { readonly status: "failed"; readonly error: string };
 
+/** One line for an automation. It leaves out a webhook's link, since the link holds a secret. */
 export const describeAutomation = (
   a: Pick<Automation, "id" | "spec" | "action" | "active" | "nextAt">,
-  when: (at: number) => string,
-  agentName: (id: string) => string,
+  agents: ReadonlyArray<AgentInfo>,
+  timezone: string,
 ): string => {
   const { spec, action } = a;
+  const agentName = (id: string) => `/${agents.find((agent) => agent.id === id)?.slug ?? id}`;
   const trigger =
     spec.kind === "once"
       ? `once at ${spec.at}`
@@ -61,7 +65,7 @@ export const describeAutomation = (
     ? "paused"
     : spec.kind === "webhook"
       ? "waiting for a call"
-      : `next ${when(a.nextAt)}`;
+      : `next ${formatDate(new Date(a.nextAt), timezone)}`;
   return `#${a.id} ${trigger}; ${next}; ${what}`;
 };
 

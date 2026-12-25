@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { ToolError } from "./errors.ts";
 import { GlobalSkills } from "./host.ts";
-import { Skills } from "./skills.ts";
+import { describeSkill, Skills, skillText } from "./skills.ts";
 import { defineTool, described } from "./tool.ts";
 
 export const SkillArgs = Schema.Struct({
@@ -60,12 +60,9 @@ export const skillTools = [
             const mine = a.scope === "global" ? [] : yield* skills.list;
             const shared = a.scope === "agent" ? [] : yield* global.list;
             const lines = [
-              ...mine.map((skill) => ({ skill, scope: "yours" })),
-              ...shared.map((skill) => ({ skill, scope: "global" })),
-            ].map(
-              ({ skill, scope }) =>
-                `- ${skill.name} (${scope}): ${skill.description}${skill.pinned ? " (pinned)" : ""}`,
-            );
+              ...mine.map((skill) => describeSkill(skill, "yours")),
+              ...shared.map((skill) => describeSkill(skill, "global")),
+            ];
             return lines.length === 0 ? "No skills yet." : lines.join("\n");
           }
           case "read": {
@@ -73,7 +70,7 @@ export const skillTools = [
             const found = yield* findOwnFirstThenSharedUnlessScoped(a.name);
             if (!found) return yield* new ToolError({ reason: `no skill "${a.name}"` });
             yield* found.store.touch(a.name);
-            return `# ${found.skill.name}\n${found.skill.description}\n\n${found.skill.body}`;
+            return skillText(found.skill);
           }
           case "save": {
             const store = a.scope === "global" ? global : skills;
