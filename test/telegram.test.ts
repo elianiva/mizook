@@ -1,6 +1,6 @@
 import { Arbitrary, Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { callTelegram, type TelegramReply } from "../scripts/telegram.ts";
+import { callTelegramEffect, type TelegramReply } from "../scripts/telegram.ts";
 import { property } from "./property.ts";
 
 const int = (minimum: number, maximum: number) =>
@@ -103,11 +103,13 @@ property(
       };
       const sleeps: number[] = [];
       const expected = expectedRun(outcomes, attempts);
-      const outcomeOfCall = await callTelegram(token, method, body, {
-        attempts,
-        fetch: fetch as unknown as typeof globalThis.fetch,
-        sleep: async (ms) => void sleeps.push(ms),
-      }).then(
+      const outcomeOfCall = await Effect.runPromise(
+        callTelegramEffect(token, method, body, {
+          attempts,
+          fetch: fetch as unknown as typeof globalThis.fetch,
+          sleep: (ms) => Effect.sync(() => void sleeps.push(ms)),
+        }),
+      ).then(
         (value) => ({ reply: value }),
         (error: Error) => ({ error: error.message }),
       );

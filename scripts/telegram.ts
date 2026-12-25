@@ -112,23 +112,3 @@ export const callTelegramEffect = (
         );
   return run(1, "no attempt").pipe(Effect.provide(http));
 };
-
-export const callTelegram = (
-  token: string,
-  method: string,
-  body: unknown,
-  options: {
-    readonly attempts?: number;
-    readonly sleep?: (ms: number) => Promise<void>;
-    readonly fetch?: typeof globalThis.fetch;
-  } = {},
-): Promise<TelegramReply> => {
-  const { sleep } = options;
-  return Effect.runPromise(
-    callTelegramEffect(token, method, body, {
-      ...(options.attempts !== undefined && { attempts: options.attempts }),
-      ...(options.fetch !== undefined && { fetch: options.fetch }),
-      ...(sleep !== undefined && { sleep: (ms) => Effect.promise(() => sleep(ms)) }),
-    }),
-  );
-};
