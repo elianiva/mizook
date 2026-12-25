@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { Option } from "effect";
+import { Effect, Option } from "effect";
 import { fromString } from "foldkit/url";
-import { expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { isBusy, ServerFrame, type ChatState, type ThreadSummary } from "@mizook/chat-sync";
 import { Message as UiMessage } from "@mizook/ui";
 
@@ -58,6 +58,8 @@ const opened = (threadId: string): Model => {
     }),
   );
 };
+
+afterEach(() => vi.unstubAllGlobals());
 
 const live = (model: Model) => Option.getOrThrow(model.live);
 
@@ -121,4 +123,29 @@ test("a missed turn change asks the agent for the whole thread", () => {
     }),
   );
   expect(gap.commands?.map((command) => command.name)).toEqual(["SendFrame"]);
+});
+
+/** The notice left after the user adds an image and the upload answers with `respond`. */
+const uploadNotice = async (respond: () => Promise<Response>) => {
+  vi.stubGlobal("fetch", respond);
+  const file = new File(["x"], "a.png", { type: "image/png" });
+  const added = update(opened("a"), Message.AddedImages({ files: [file] }));
+  expect(added.model.attachments).toHaveLength(1);
+  const upload = added.commands![0]!.effect as Effect.Effect<Message>;
+  const failed = run(added.model, await Effect.runPromise(upload));
+  expect(failed.attachments).toEqual([]);
+  return Option.getOrThrow(failed.notice);
+};
+
+test("a refused image upload shows the server's reason", async () => {
+  const refused = async () =>
+    Response.json({ reason: "That image is too large." }, { status: 413 });
+  expect(await uploadNotice(refused)).toBe("That image is too large.");
+});
+
+test("an upload that gives no reason still says what failed", async () => {
+  const plain = async () => new Response("bad gateway", { status: 502 });
+  expect(await uploadNotice(plain)).toBe("Could not upload that image.");
+  const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+  expect(await uploadNotice(unreachable)).toBe("Could not upload that image.");
 });

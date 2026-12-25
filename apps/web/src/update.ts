@@ -5,6 +5,7 @@ import { load, pushUrl, UrlRequest } from "foldkit/navigation";
 import { toString as urlToString, type Url } from "foldkit/url";
 import {
   Array,
+  Data,
   Duration,
   Effect,
   Equal,
@@ -96,28 +97,41 @@ const CreateThread = Command.define("CreateThread", {
 
 const IMAGE_TYPE = /^image\/(?:png|jpe?g|webp|gif|avif)$/;
 
+const UPLOAD_FAILED = "Could not upload that image.";
+
+class UploadFailed extends Data.TaggedError("UploadFailed")<{ readonly reason: string }> {}
+
+/** What the server answers when it refuses an image. */
+const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }));
+
 const UploadImage = Command.define("UploadImage", {
   args: { id: Schema.String, file: FileSchema },
   messages: [Message.UploadedImage, Message.FailedImage],
   execute: ({ id, file }) =>
     Effect.gen(function* () {
-      const body = yield* Effect.tryPromise(async () => {
-        const response = await fetch("/c/upload", {
-          method: "POST",
-          headers: {
-            "content-type": file.type || "application/octet-stream",
-            "x-mizook-name": encodeURIComponent(file.name),
-          },
-          body: file,
-        });
-        const reply = (await response.json().catch(() => null)) as { reason?: unknown } | null;
-        if (!response.ok) {
-          throw new Error(
-            typeof reply?.reason === "string" ? reply.reason : "Could not upload that image.",
-          );
-        }
-        return reply;
+      const response = yield* Effect.tryPromise({
+        try: () =>
+          fetch("/c/upload", {
+            method: "POST",
+            headers: {
+              "content-type": file.type || "application/octet-stream",
+              "x-mizook-name": encodeURIComponent(file.name),
+            },
+            body: file,
+          }),
+        catch: () => new UploadFailed({ reason: UPLOAD_FAILED }),
       });
+      const body: unknown = yield* Effect.tryPromise(() => response.json()).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (!response.ok) {
+        return yield* new UploadFailed({
+          reason: Option.match(decodeRefusal(body), {
+            onNone: () => UPLOAD_FAILED,
+            onSome: ({ reason }) => reason,
+          }),
+        });
+      }
       const attachment = yield* Schema.decodeUnknownEffect(Attachment)(body);
       return Message.UploadedImage({ id, attachment });
     }).pipe(
