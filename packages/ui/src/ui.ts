@@ -1,8 +1,8 @@
 // The aggregate. A facade over the same pieces an app can wire by hand: each
-// component's `State`, `init` and `update` stay exported, and `GotUiMessage`,
-// `specOf` and `syncUiState` are the same ones. `define` only does the wiring
-// that was identical in every app: one Model slice, one update that folds a ui
-// Message through every component, one sync Command, and one registry layer.
+// component's `State`, `init` and `component`, with `makeUpdate`, `specOf` and
+// `syncUiState`. `define` only does the wiring that was identical in every app:
+// one Model slice, one update that folds a ui Message through every component,
+// one sync Command, and one registry layer.
 import { Predicate, Schema } from "effect";
 import { bindingOf, type Component, makeUpdate, Message, specOf, syncUiState } from "./core.ts";
 import { UiRegistry } from "./registry.ts";
@@ -22,20 +22,8 @@ export const layerOf = (components: ReadonlyArray<AnyComponent>, container: Elem
     container,
   );
 
-export type DefineOptions<E extends Entries> = Readonly<{
-  /**
-   * Entries that fold their own state: `update` still folds a change into the Model, so
-   * the view stays pure given the Model, but it never returns a sync for them. The
-   * instance keeps what it acked, and the Model follows. An entry nobody has to
-   * confirm or revert needs no Command wiring: with every entry listed here,
-   * `update` returns no Commands at all. A `guard` still vetoes.
-   */
-  uncontrolled?: ReadonlyArray<keyof E & string>;
-}>;
-
-export const define = <const E extends Entries>(entries: E, options: DefineOptions<E> = {}) => {
+export const define = <const E extends Entries>(entries: E) => {
   const names = Object.keys(entries) as Array<keyof E & string>;
-  const synced = names.filter((name) => !options.uncontrolled?.includes(name));
   const updates = Object.fromEntries(names.map((name) => [name, makeUpdate(entries[name]!)]));
 
   // The one place the compiler is told what a runtime-built record holds: each
@@ -58,11 +46,7 @@ export const define = <const E extends Entries>(entries: E, options: DefineOptio
     ) as ModelOf<E>;
     return {
       model: next,
-      commands: (synced.length === 0
-        ? []
-        : [
-            syncUiState({ specs: synced.map((name) => specOf(entries[name]!, next[name])) }),
-          ]) as ReadonlyArray<ReturnType<typeof syncUiState>>,
+      commands: [syncUiState({ specs: names.map((name) => specOf(entries[name]!, next[name])) })],
     };
   };
 

@@ -1,6 +1,6 @@
 import { createToaster, toastRegion, type ToastOptions } from "@ui-sdk/core/toast";
 import { Schema } from "effect";
-import { defineComponent, makeParts, makeUpdate } from "./core.ts";
+import { type Component, makeParts, makeUpdate } from "./core.ts";
 import { primitiveOf } from "./internal/render.ts";
 
 export const ToastItem = Schema.Struct({
@@ -76,45 +76,44 @@ export const added = (state: State, item: ToastItem): State => ({
 
 type Slot = "region" | "list" | "root" | "title" | "description" | "action" | "close";
 
-export const componentOf = (toaster: Toaster) =>
-  defineComponent<State, Slot>({
-    name: "toast",
-    primitive: primitiveOf(toastRegion as (options: never) => unknown),
-    state: State,
-    key: (state) => state.key,
-    options: () => ({ toaster, side: "bottom", align: "end" }),
-    controlled: [],
-    callbacks: {},
-    // A fresh instance has not seen the toaster's queue yet, so the Model's confirmed items stand in.
-    renderState: (state) => ({
-      items: state.items.map((item, index) => ({
-        toast: {
-          id: item.id,
-          title: item.title,
-          description: item.description,
-          type: item.type,
-          ...(item.action === undefined ? {} : { action: { label: item.action } }),
-          duration: 4000,
-          priority: "polite",
-          version: 0,
-          order: index,
-        },
-        index,
-        leaving: false,
-      })),
-    }),
-    fold: (state) => state,
-    tags: {
-      region: "div",
-      list: "ul",
-      root: "li",
-      title: "div",
-      description: "div",
-      action: "button",
-      close: "button",
-    },
-    bound: ["region", "root", "action", "close"],
-  });
+export const componentOf = (toaster: Toaster): Component<State, Slot> => ({
+  name: "toast",
+  primitive: primitiveOf(toastRegion as (options: never) => unknown),
+  state: State,
+  key: (state) => state.key,
+  options: () => ({ toaster, side: "bottom", align: "end" }),
+  controlled: [],
+  callbacks: {},
+  // A fresh instance has not seen the toaster's queue yet, so the Model's confirmed items stand in.
+  renderState: (state) => ({
+    items: state.items.map((item, index) => ({
+      toast: {
+        id: item.id,
+        title: item.title,
+        description: item.description,
+        type: item.type,
+        ...(item.action === undefined ? {} : { action: { label: item.action } }),
+        duration: 4000,
+        priority: "polite",
+        version: 0,
+        order: index,
+      },
+      index,
+      leaving: false,
+    })),
+  }),
+  fold: (state) => state,
+  tags: {
+    region: "div",
+    list: "ul",
+    root: "li",
+    title: "div",
+    description: "div",
+    action: "button",
+    close: "button",
+  },
+  bound: ["region", "root", "action", "close"],
+});
 
 // The render phase never touches the toaster (the Model's items stand in for it), so a spare
 // one is enough to build `parts` and `update`. The app registers `componentOf(its toaster)`.

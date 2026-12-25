@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// Exercises every ui-sdk export this package relies on. A version bump that
-// changes one fails here, in CI, instead of at runtime in a browser.
+// Exercises the renderer entry's `attrs`, `present` and `bind` against one primitive,
+// the accordion. A version bump that changes them fails here, in CI, instead of at runtime in a browser.
 import { accordion } from "@ui-sdk/core/accordion";
 import { attrs, bind, present } from "@ui-sdk/core/renderer";
 import { expect, test } from "vite-plus/test";

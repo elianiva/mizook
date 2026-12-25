@@ -1,5 +1,5 @@
-// The kit's peer surface is `foldkit` and `effect`. `@foldkit/ui` belongs to the
-// demo, where the comparison lives, and must not enter the kit's graph.
+// `@foldkit/ui` must not enter the kit's graph: its scroll lock does not coordinate
+// with the one ui-sdk writes.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -11,7 +11,7 @@ const manifest = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8
 >;
 
 test("the kit does not depend on @foldkit/ui", () => {
-  for (const field of ["dependencies", "devDependencies", "peerDependencies"]) {
+  for (const field of ["dependencies", "devDependencies"]) {
     expect(Object.keys(manifest[field] ?? {})).not.toContain("@foldkit/ui");
   }
 });
@@ -25,12 +25,7 @@ test("no kit source imports @foldkit/ui", () => {
   }
 });
 
-test("the peer surface is foldkit and effect", () => {
-  expect(Object.keys(manifest["peerDependencies"] ?? {}).toSorted()).toEqual(["effect", "foldkit"]);
-});
-
-// The registry and the lock state belong to a `Registry` value that the app
-// provides as a Resource. A module-level mutable binding would bring back the
+// The registry belongs to a `Registry` value that the app provides as a Resource. A module-level mutable binding would bring back the
 // global that tests had to reset.
 test("no kit source holds module-level mutable state", () => {
   const sources = readdirSync(here, { recursive: true, encoding: "utf8" }).filter(
@@ -50,15 +45,15 @@ test("no kit source holds module-level mutable state", () => {
   expect(offenders).toEqual([]);
 });
 
-// The adapter is headless: behavior and attributes only. Themes live in @foldlab/ui.
+// The adapter is headless: behavior and attributes only. Themes live in @mizook/design.
 test("no adapter source imports styling", () => {
   const sources = readdirSync(here, { recursive: true, encoding: "utf8" }).filter(
     (file) => file.endsWith(".ts") && !file.endsWith(".test.ts"),
   );
   for (const file of sources) {
     expect(readFileSync(join(here, file), "utf8"), file).not.toMatch(
-      /@foldlab\/ui|@pandacss|styled-system/,
+      /@mizook\/design\/(preset|styles\.css)|@pandacss|styled-system/,
     );
   }
-  expect(JSON.stringify(manifest)).not.toMatch(/pandacss|@foldlab\/ui/);
+  expect(JSON.stringify(manifest)).not.toMatch(/pandacss/);
 });

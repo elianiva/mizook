@@ -1,6 +1,6 @@
 import { select } from "@ui-sdk/core/select";
 import { Schema } from "effect";
-import { defineComponent, makeParts, makeUpdate } from "./core.ts";
+import { type Component, makeParts } from "./core.ts";
 import type { Snapshot } from "./internal/bind.ts";
 import { primitiveOf } from "./internal/render.ts";
 import { popupCompletions, popupFields, popupFold, popupInit } from "./popup.ts";
@@ -26,27 +26,9 @@ export const init = (state: {
 export const labelOf = (state: State, value: string) =>
   state.items.find((item) => item.value === value)?.label ?? value;
 
-type Slot =
-  | "root"
-  | "label"
-  | "trigger"
-  | "value"
-  | "arrow"
-  | "clear"
-  | "input"
-  | "content"
-  | "viewport"
-  | "list"
-  | "item"
-  | "item-text"
-  | "item-indicator"
-  | "group"
-  | "group-label"
-  | "separator"
-  | "empty"
-  | "status";
+type Slot = "root" | "trigger" | "content" | "list" | "item" | "item-text";
 
-export const component = defineComponent<State, Slot>({
+export const component: Component<State, Slot> = {
   name: "select",
   primitive: primitiveOf(select),
   state: State,
@@ -70,43 +52,13 @@ export const component = defineComponent<State, Slot>({
   }),
   tags: {
     root: "div",
-    label: "label",
     trigger: "button",
-    value: "span",
-    arrow: "span",
-    clear: "button",
-    input: "input",
     content: "div",
-    viewport: "div",
     list: "div",
     item: "div",
     "item-text": "span",
-    "item-indicator": "span",
-    group: "div",
-    "group-label": "div",
-    separator: "div",
-    empty: "div",
-    status: "div",
   },
-  bound: [
-    "root",
-    "label",
-    "trigger",
-    "value",
-    "arrow",
-    "clear",
-    "input",
-    "content",
-    "viewport",
-    "list",
-    "item",
-    "group",
-    "group-label",
-    "separator",
-    "empty",
-    "status",
-  ],
-});
+  bound: ["root", "trigger", "content", "list", "item"],
+};
 
 export const parts = makeParts(component);
-export const update = makeUpdate(component);

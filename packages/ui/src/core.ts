@@ -13,7 +13,7 @@ export const Message = defineMessageUnion({
   /**
    * An instance accepted a change. Carries every controlled option of that
    * instance, not one pair, so applying it is idempotent and order-independent.
-   * `reason` is for policy (refuse, log), never for rebuilding state.
+   * `reason` says why, for logs and Foldkit DevTools, never for rebuilding state.
    */
   ChangedUiState: {
     component: Schema.String,
@@ -23,16 +23,6 @@ export const Message = defineMessageUnion({
   },
   /** Text typed into an input Foldkit owns. Core never sees it. */
   TypedUiText: { component: Schema.String, key: Schema.String, value: Schema.String },
-  /**
-   * The synchronous guard vetoed a change. The instance did not move. `update`
-   * normally ignores it; log it, or show why. `snapshot` is what was asked for.
-   */
-  RefusedUiChange: {
-    component: Schema.String,
-    key: Schema.String,
-    snapshot: Schema.Record(Schema.String, Schema.Unknown),
-    reason: Schema.String,
-  },
   CompletedUiSync: {},
 });
 export type Message = typeof Message.Type;
@@ -78,27 +68,12 @@ export type Component<State, Slot extends string> = Readonly<{
   controlled: ReadonlyArray<string>;
   /** ui-sdk callback option to the controlled option it asks to change. */
   callbacks: Readonly<Record<string, string>>;
-  /** Slots whose part stays in the page while closed, so CSS can animate the close. */
-  keepMounted?: ReadonlyArray<Slot>;
-  /** Instance state keys the Model follows read-only (`moving`), folded like a snapshot. */
-  mirror?: ReadonlyArray<string>;
-  /** The slot whose bind takes the document scroll lock. Set it on a modal's content. */
-  lockSlot?: Slot;
   /** Completion callbacks to the snapshot key they set (`onOpenChangeComplete: 'mounted'`). */
   completions?: Readonly<Record<string, string>>;
   /** Internal ui-sdk state the Model owns, patched over a fresh instance in the render phase. */
   renderState?: (state: State) => Readonly<Record<string, unknown>>;
-  /**
-   * Synchronous veto for policy the app knows at view time. Default: allow.
-   * `reason` is ui-sdk's `details.reason`, so a guard can refuse an `escape-key` and allow a `close-press`.
-   * Returning false is `details.cancel()`.
-   */
-  guard?: (state: State, snapshot: Snapshot, reason: string) => boolean;
-  /**
-   * State after a snapshot of controlled options lands. Pure and idempotent.
-   * `reason` says why when a change carries one, for policy only (a `dirty` flag, a log), never to rebuild state.
-   */
-  fold: (state: State, snapshot: Snapshot, reason?: string) => State;
+  /** State after a snapshot of controlled options lands. Pure and idempotent. */
+  fold: (state: State, snapshot: Snapshot) => State;
   /** State after text is typed into the `text` slot. */
   typed?: (state: State, text: string) => State;
   /** The slot whose text entry Foldkit owns: `h.Value` and `h.OnInput`, no core `input` handler. */
@@ -119,18 +94,10 @@ export const bindingOf = <State, Slot extends string>(
     controlled: component.controlled,
     callbacks: component.callbacks,
     completions: component.completions ?? {},
-    ...(component.lockSlot === undefined ? {} : { lockSlot: component.lockSlot }),
-    ...(component.mirror === undefined ? {} : { mirror: component.mirror }),
-    fold: (state, snapshot, reason) => component.fold(decode(state), snapshot, reason),
-    guard: (state, snapshot, reason) => component.guard?.(decode(state), snapshot, reason) ?? true,
+    fold: (state, snapshot) => component.fold(decode(state), snapshot),
     foldkitEvents: component.text === undefined ? {} : { [component.text]: ["input"] },
   };
 };
-
-/** Names the shape of a component for the compiler. It registers nothing. */
-export const defineComponent = <State, Slot extends string>(
-  component: Component<State, Slot>,
-): Component<State, Slot> => component;
 
 /**
  * Applies a Message to one component's state. It returns the same object when
@@ -144,11 +111,10 @@ export const makeUpdate =
       target.component === component.name && target.key === component.key(state);
     return Message.match<State>(message, {
       CompletedUiSync: () => state,
-      RefusedUiChange: () => state,
       TypedUiText: (typed) =>
         aboutThis(typed) ? (component.typed?.(state, typed.value) ?? state) : state,
       ChangedUiState: (changed) =>
-        aboutThis(changed) ? component.fold(state, changed.snapshot, changed.reason) : state,
+        aboutThis(changed) ? component.fold(state, changed.snapshot) : state,
     });
   };
 
@@ -191,7 +157,7 @@ export const BindPart = Mount.defineStream("BindUiPart", {
           const unbound = `${component}:${slot}`;
           element.setAttribute(UNBOUND_ATTRIBUTE, unbound);
           const reason = Option.isNone(registry)
-            ? `no registry for anchor "${anchor}" above this element (is kit.layer(container) provided, and is the part inside the anchor's subtree?)`
+            ? "no registry above this element for its anchor (is kit.layer(container) provided, and is the part inside the anchor's subtree?)"
             : Option.isNone(binding)
               ? `the registry has no binding for "${component}"`
               : "the element is not an HTMLElement";
@@ -216,19 +182,12 @@ export const BindPart = Mount.defineStream("BindUiPart", {
                   (change: Change) => {
                     Queue.offerUnsafe(
                       queue,
-                      change.refused
-                        ? Message.RefusedUiChange({
-                            component,
-                            key,
-                            snapshot: change.snapshot,
-                            reason: change.reason,
-                          })
-                        : Message.ChangedUiState({
-                            component,
-                            key,
-                            snapshot: change.snapshot,
-                            reason: change.reason,
-                          }),
+                      Message.ChangedUiState({
+                        component,
+                        key,
+                        snapshot: change.snapshot,
+                        reason: change.reason,
+                      }),
                     );
                   },
                 ),
@@ -245,7 +204,7 @@ export const BindPart = Mount.defineStream("BindUiPart", {
 // ── Bind phase: Model -> instance ───────────────────────────────────────────
 
 const Spec = Schema.Struct({ component: Schema.String, key: Schema.String, state: Schema.Unknown });
-export type Spec = typeof Spec.Type;
+type Spec = typeof Spec.Type;
 
 /** Describes one component's Model slice for `syncUiState`. */
 export const specOf = <State, Slot extends string>(
@@ -279,28 +238,19 @@ export type PartsConfig<AppMessage> = Readonly<{
   anchor?: string;
 }>;
 
-/** Per-call options of a part. `render` swaps the element: a trigger rendered as `a`. */
-export type PartOptions = Readonly<{ render?: Tag }>;
-
 export type Part<AppMessage> = (
   props: PartProps,
   attributes?: ReadonlyArray<Attribute<AppMessage>>,
   children?: ReadonlyArray<Html | string>,
-  options?: PartOptions,
 ) => Html;
 
 export type Parts<AppMessage, Slot extends string> = Readonly<Record<Slot, Part<AppMessage>>> &
   Readonly<{
     /**
      * One part's computed attributes, for wiring it onto an element you render
-     * yourself, such as a Field's description and error ids onto a combobox
-     * input. `only` names the attributes to keep.
+     * yourself.
      */
-    attributes: (
-      slot: Slot,
-      props?: PartProps,
-      only?: ReadonlyArray<string>,
-    ) => ReadonlyArray<Attribute<AppMessage>>;
+    attributes: (slot: Slot, props?: PartProps) => ReadonlyArray<Attribute<AppMessage>>;
   }>;
 
 const toAttributes = <AppMessage>(
@@ -313,16 +263,6 @@ const toAttributes = <AppMessage>(
     result.push(name === "value" ? h.Value(value) : h.Attribute(name, value));
   }
   return result;
-};
-
-// A button's own attributes mean nothing on another element: `type` is dropped, and
-// `disabled` becomes `aria-disabled`, which is what a disabled link can say.
-const swapped = (attrs: Attrs, tag: Tag, own: Tag): Attrs => {
-  if (tag === own || own !== "button") return attrs;
-  const rest = Object.fromEntries(
-    Object.entries(attrs).filter(([name]) => name !== "type" && name !== "disabled"),
-  );
-  return attrs["disabled"] === undefined ? rest : { ...rest, "aria-disabled": "true" };
 };
 
 export const makeParts =
@@ -340,22 +280,9 @@ export const makeParts =
     );
     const part =
       (slot: Slot): Part<AppMessage> =>
-      (given, attributes = [], children = [], options = {}) => {
-        const tag = options.render ?? component.tags[slot];
-        const props = component.keepMounted?.includes(slot)
-          ? { keepMounted: true, ...given }
-          : given;
+      (props, attributes = [], children = []) => {
+        const tag = component.tags[slot];
         if (!rendered.present(slot, props)) return h.empty;
-        const shown = swapped(rendered.attrs(slot, props), tag, component.tags[slot]);
-        // `hidden` would make the closed panel `display: none` for good, and the preflight
-        // layer wins over any override, so a kept panel is marked closed instead and CSS hides it.
-        const own =
-          props["keepMounted"] === true && shown["hidden"] !== undefined
-            ? {
-                ...Object.fromEntries(Object.entries(shown).filter(([name]) => name !== "hidden")),
-                "data-closed": "",
-              }
-            : shown;
         const mount = component.bound.includes(slot)
           ? [
               h.OnMount(
@@ -382,7 +309,7 @@ export const makeParts =
               ]
             : [];
         const all = [
-          ...toAttributes(h, own),
+          ...toAttributes(h, rendered.attrs(slot, props)),
           ...typed,
           // Always keyed. A Mount runs once, when its element is inserted, and Foldkit
           // patches a same-tag sibling in place. Without a key, a part from another
@@ -393,14 +320,8 @@ export const makeParts =
         ];
         return tag === "input" ? h.input(all) : tag === "img" ? h.img(all) : h[tag](all, children);
       };
-    const attributes = (slot: Slot, props: PartProps = {}, only?: ReadonlyArray<string>) => {
-      const own = rendered.attrs(slot, props);
-      const kept =
-        only === undefined
-          ? own
-          : Object.fromEntries(Object.entries(own).filter(([name]) => only.includes(name)));
-      return toAttributes(h, kept);
-    };
+    const attributes = (slot: Slot, props: PartProps = {}) =>
+      toAttributes(h, rendered.attrs(slot, props));
     const built = Object.fromEntries(
       (Object.keys(component.tags) as Array<Slot>).map((slot) => [slot, part(slot)]),
     );

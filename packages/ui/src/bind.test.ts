@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { accordion } from "@ui-sdk/core/accordion";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import {
   attach,
   type Binding,
@@ -9,7 +9,6 @@ import {
   makeRegistry,
   type Registry,
   liveInstance,
-  LOCK_MARKER,
   sync,
 } from "./internal/bind.ts";
 import { primitiveOf } from "./internal/render.ts";
@@ -17,14 +16,13 @@ import { primitiveOf } from "./internal/render.ts";
 type State = { key: string; value: ReadonlyArray<string> };
 const strings = (value: unknown) => (Array.isArray(value) ? (value as Array<string>) : []);
 
-const make = (guard: Binding["guard"] = () => true): Binding => ({
+const make = (): Binding => ({
   primitive: primitiveOf(accordion),
   options: (state) => ({ value: [...(state as State).value] }),
   controlled: ["value"],
   callbacks: { onValueChange: "value" },
   completions: {},
   fold: (state, snapshot) => ({ ...(state as State), value: strings(snapshot["value"]) }),
-  guard,
   foldkitEvents: {},
 });
 
@@ -84,22 +82,6 @@ test("sync reuses the entry instead of rebuilding it", () => {
   expect(changes[0]?.snapshot).toEqual({ value: [] });
 });
 
-test("a guard veto does not move the instance and emits a refused change", () => {
-  const el = trigger();
-  const changes: Array<Change> = [];
-  mount(
-    make(() => false),
-    el,
-    changes,
-  );
-  el.click();
-  expect(changes).toEqual([{ snapshot: { value: ["a"] }, reason: "trigger-press", refused: true }]);
-  expect(liveInstance(registry, "accordion", "k")?.get()).toMatchObject({ value: [] });
-  el.click();
-  expect(changes).toHaveLength(2);
-  expect(changes[1]?.snapshot).toEqual({ value: ["a"] });
-});
-
 test("two dialogs keep independent state: one open, one finishing its exit", async () => {
   const { Dialog } = await import("./index.ts");
   const { bindingOf } = await import("./core.ts");
@@ -127,38 +109,4 @@ test("two dialogs keep independent state: one open, one finishing its exit", asy
   });
   expect(aChanges).toEqual([]);
   expect(bChanges.map((c) => c.snapshot["mounted"])).toEqual([false]);
-});
-
-const lockBinding = (): Binding => ({ ...make(), lockSlot: "trigger" });
-const foreign = () => document.documentElement.style.setProperty("overflow", "hidden");
-
-test("a scroll lock nobody in the registry wrote warns once", () => {
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  foreign();
-  mount(lockBinding(), trigger(), []);
-  attach(registry, "accordion", lockBinding(), "other", state, "trigger", {}, trigger(), () => {});
-  expect(warn).toHaveBeenCalledTimes(1);
-  expect(warn.mock.calls[0]?.[0]).toContain("another provider");
-  warn.mockRestore();
-  document.documentElement.style.removeProperty("overflow");
-});
-
-test("our own lock is stamped, so a second adapter modal does not warn", () => {
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const releaseFirst = mount(lockBinding(), trigger(), []);
-  expect(document.documentElement.hasAttribute(LOCK_MARKER)).toBe(true);
-  // Core's own lock lands after our stamp, as it does for a real modal.
-  foreign();
-  attach(registry, "accordion", lockBinding(), "second", state, "trigger", {}, trigger(), () => {});
-  expect(warn).not.toHaveBeenCalled();
-  releaseFirst();
-  document.documentElement.style.removeProperty("overflow");
-  warn.mockRestore();
-});
-
-test("the marker is removed with the last modal, and destroyAll clears it", () => {
-  const release = mount(lockBinding(), trigger(), []);
-  expect(document.documentElement.hasAttribute(LOCK_MARKER)).toBe(true);
-  release();
-  expect(document.documentElement.hasAttribute(LOCK_MARKER)).toBe(false);
 });

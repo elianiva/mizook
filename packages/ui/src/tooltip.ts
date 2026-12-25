@@ -1,6 +1,6 @@
 import { tooltip } from "@ui-sdk/core/tooltip";
 import { Schema } from "effect";
-import { defineComponent, makeParts, makeUpdate } from "./core.ts";
+import { type Component, makeParts, makeUpdate } from "./core.ts";
 import { primitiveOf } from "./internal/render.ts";
 import { popupCompletions, popupFields, popupFold, popupInit } from "./popup.ts";
 
@@ -10,7 +10,7 @@ export const init = popupInit;
 
 type Slot = "trigger" | "content" | "arrow";
 
-export const component = defineComponent<State, Slot>({
+export const component: Component<State, Slot> = {
   name: "tooltip",
   primitive: primitiveOf(tooltip),
   state: State,
@@ -23,7 +23,7 @@ export const component = defineComponent<State, Slot>({
   fold: popupFold,
   tags: { trigger: "button", content: "div", arrow: "span" },
   bound: ["trigger", "content", "arrow"],
-});
+};
 
 export const parts = makeParts(component);
 export const update = makeUpdate(component);

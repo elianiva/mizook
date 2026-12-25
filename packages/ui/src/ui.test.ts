@@ -3,9 +3,9 @@ import { Context, Effect, Layer, Option, Predicate } from "effect";
 import { Command, given, message, model, story } from "foldkit/story";
 import { expect, test } from "vite-plus/test";
 import { Dialog, Select, Message, specOf, syncUiState, Ui, UiRegistry } from "./index.ts";
-import { attach, LOCK_MARKER } from "./internal/bind.ts";
+import { attach } from "./internal/bind.ts";
 import { findRegistry } from "./registry.ts";
-import { bindingOf } from "./core.ts";
+import { bindingOf, makeUpdate } from "./core.ts";
 
 const change = (component: string, key: string, snapshot: Record<string, unknown>) =>
   Message.ChangedUiState({ component, key, snapshot, reason: "test" });
@@ -34,7 +34,7 @@ test("an app can step out of the facade: one component, wired by hand", () => {
   const update = (m: Model, msg: Message) => {
     // A sync's own completion must not start another one.
     if (Predicate.isTagged(msg, "CompletedUiSync")) return { model: m, commands: [] };
-    const help = Dialog.update(m.help, msg);
+    const help = makeUpdate(Dialog.component)(m.help, msg);
     return {
       model: { help },
       commands: [syncUiState({ specs: [specOf(Dialog.component, help)] })],
@@ -82,5 +82,4 @@ test("the registry is a Resource: Commands reach it, and closing the scope relea
   );
   expect(registry.entries.size).toBe(0);
   expect(Option.isNone(findRegistry(container))).toBe(true);
-  expect(document.documentElement.hasAttribute(LOCK_MARKER)).toBe(false);
 });

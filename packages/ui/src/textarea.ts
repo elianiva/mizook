@@ -1,40 +1,24 @@
 import { textarea } from "@ui-sdk/core/input";
-import { Predicate, Schema } from "effect";
+import { Predicate } from "effect";
 import type { Attribute, Html, HtmlBuilder, TextareaAttribute } from "foldkit/html";
-import { defineComponent, makeParts, makeUpdate, Message, type PartsConfig } from "./core.ts";
+import { type Component, makeParts, Message, type PartsConfig } from "./core.ts";
+import { init, State, textValue } from "./input.ts";
 import type { PartProps } from "./internal/render.ts";
 import { primitiveOf } from "./internal/render.ts";
 
-export const State = Schema.Struct({ key: Schema.String, value: Schema.String });
-export type State = typeof State.Type;
-
-export const init = (state: { key: string; value?: string }): State => ({
-  key: state.key,
-  value: state.value ?? "",
-});
+export { init, State };
 
 type Slot = "root";
 
 // `h.textarea` takes no children and no InnerHTML, so the core part is not built here. The
 // element is made in `parts` from the part's attributes, and nothing binds: growing with the text
 // is CSS (`field-sizing: content`), and the text is Foldkit's, through `typed`.
-export const component = defineComponent<State, Slot>({
+export const component: Component<State, Slot> = {
+  ...textValue,
   name: "textarea",
   primitive: primitiveOf(textarea),
-  state: State,
-  key: (state) => state.key,
-  options: (state) => ({ value: state.value }),
-  controlled: ["value"],
-  callbacks: { onValueChange: "value" },
-  fold: (state, snapshot) => ({
-    ...state,
-    value: typeof snapshot["value"] === "string" ? snapshot["value"] : "",
-  }),
-  typed: (state, text) => ({ ...state, value: text }),
-  text: "root",
-  tags: { root: "input" },
   bound: [],
-});
+};
 
 const base = makeParts(component);
 
@@ -65,5 +49,3 @@ export const parts = <AppMessage>(
     attributes: core.attributes,
   };
 };
-
-export const update = makeUpdate(component);

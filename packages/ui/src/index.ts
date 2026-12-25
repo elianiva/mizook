@@ -2,7 +2,7 @@ export * as Dialog from "./dialog.ts";
 export { BindPart, Message, specOf, syncUiState } from "./core.ts";
 export { UiRegistry } from "./registry.ts";
 export * as Ui from "./ui.ts";
-export type { PartsConfig, Spec } from "./core.ts";
+export type { PartsConfig } from "./core.ts";
 export * as Menu from "./menu.ts";
 export * as Select from "./select.ts";
 export * as Tooltip from "./tooltip.ts";

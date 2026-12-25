@@ -3,13 +3,9 @@
   "private": true,
   "description": "ui-sdk behaviors adapted to Foldkit: state in the Model, Messages out, pure parts views.",
   "license": "GPL-3.0-only",
-  "files": [
-    "src"
-  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing.ts",
     "./swipe": "./src/swipe.ts",
     "./icon": "./src/icon.ts",
     "./confirmation": "./src/confirmation.ts",
@@ -27,9 +23,5 @@
     "effect": "4.1.7",
     "foldkit": "0.171.1",
     "happy-dom": "21.0.4"
-  },
-  "peerDependencies": {
-    "effect": "4.1.7",
-    "foldkit": "0.171.0"
   }
 }

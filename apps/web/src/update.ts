@@ -460,8 +460,8 @@ export const init = (flags: Flags, url: Url) => {
     ui: {
       composer: Textarea.init({ key: "composer" }),
       agent: Select.init({ key: "agent", items: [], value: "" }),
-      drawer: Drawer.init({ key: "drawer", described: false, side: "left" }),
-      rename: Dialog.init({ key: "rename", described: false }),
+      drawer: Drawer.init({ key: "drawer", side: "left" }),
+      rename: Dialog.init({ key: "rename" }),
       renameInput: Input.init({ key: "rename-input" }),
     },
     attachments: [],

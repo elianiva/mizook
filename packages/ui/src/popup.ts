@@ -1,5 +1,5 @@
-// What every popup component shares (tooltip, popover, menu, select): the
-// lifecycle rule from docs/adapter-api.md. `open` is what the user asked for;
+// What every popup component shares (tooltip, menu, select, dialog, drawer): the
+// lifecycle rule. `open` is what the user asked for;
 // `mounted` is whether the content is still on screen, including during its exit.
 // The Model carries it, `renderState` patches it into the render phase, and
 // `onOpenChangeComplete` clears it.

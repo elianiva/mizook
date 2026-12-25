@@ -1,6 +1,6 @@
 import { menu } from "@ui-sdk/core/menu";
 import { Schema } from "effect";
-import { defineComponent, makeParts, makeUpdate } from "./core.ts";
+import { type Component, makeParts, makeUpdate } from "./core.ts";
 import type { Snapshot } from "./internal/bind.ts";
 import { primitiveOf } from "./internal/render.ts";
 import { popupCompletions, popupFields, popupFold, popupInit } from "./popup.ts";
@@ -19,7 +19,7 @@ export const init = (state: { key: string; open?: boolean }): State => ({
 
 type Slot = "trigger" | "content" | "viewport" | "item" | "group" | "separator" | "shortcut";
 
-export const component = defineComponent<State, Slot>({
+export const component: Component<State, Slot> = {
   name: "menu",
   primitive: primitiveOf(menu),
   state: State,
@@ -45,7 +45,7 @@ export const component = defineComponent<State, Slot>({
     shortcut: "span",
   },
   bound: ["trigger", "content", "viewport", "item", "group"],
-});
+};
 
 export const parts = makeParts(component);
 export const update = makeUpdate(component);

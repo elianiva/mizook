@@ -40,8 +40,6 @@ test("a bound element moved out of the anchor subtree is unbound, loudly", async
   expect(Exit.isFailure(await bind(moved))).toBe(true);
   expect(moved.getAttribute(UNBOUND_ATTRIBUTE)).toBe("dialog:trigger");
   // Control: the same part inside the anchor's subtree is not marked.
-  inside.remove();
-  parent.append(inside);
   const control = Effect.runFork(
     Stream.runDrain(
       BindPart({
