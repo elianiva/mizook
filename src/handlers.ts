@@ -3,6 +3,11 @@ import { ToolError } from "./errors.ts";
 import type { ModelTool, ToolServices } from "./tool.ts";
 import { handledTools } from "./tools.ts";
 
+const FAILURE_PREFIX = "Error: ";
+
+/** Whether the text of a tool call tells of its failure. */
+export const isFailureText = (text: string) => text.startsWith(FAILURE_PREFIX);
+
 type HandledServices = ToolServices<(typeof handledTools)[number]>;
 
 export class Handlers extends Context.Service<
@@ -36,7 +41,7 @@ export class Handlers extends Context.Service<
       };
 
       const failureAsTextTheAgentCanActOn = (error: { readonly message: string }) =>
-        Effect.succeed(`Error: ${error.message}`);
+        Effect.succeed(`${FAILURE_PREFIX}${error.message}`);
       return Handlers.of({
         run,
         call: (name, args, place) =>

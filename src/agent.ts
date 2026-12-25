@@ -16,7 +16,7 @@ import { retryOf, timeThoughts, turnParts } from "./chat/turn-view.ts";
 import { Durable } from "./durable.ts";
 import { DurableError, type StateError } from "./errors.ts";
 import { formatDate } from "./format.ts";
-import { Handlers } from "./handlers.ts";
+import { Handlers, isFailureText } from "./handlers.ts";
 import { describeProfile, EMPTY_PROFILE, GlobalSkills, isWebPlace, ProfileStore } from "./host.ts";
 import { Intents, type Intent } from "./intents.ts";
 import { replyText } from "./reply-text.ts";
@@ -275,7 +275,10 @@ export class Agent extends Context.Service<
           } else if (
             entry.kind === "pi.tool-result" &&
             message?.role === "toolResult" &&
-            message.toolName !== "send_to_user"
+            // What it said is logged from the call; its result matters only when some did not arrive.
+            (message.toolName !== "send_to_user" ||
+              message.isError ||
+              isFailureText(textOf(message)))
           ) {
             yield* memory.append("echo", clipToolOutput(textOf(message)));
           }

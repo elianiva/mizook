@@ -81,3 +81,93 @@ test("a turn goes on without the shared skills and the profile when the Hub is a
   expect(prompt).toMatch(/^Now: .*\n\nhi$/);
   expect(logged.filter((line) => line.includes("hub failed: away"))).toHaveLength(2);
 });
+
+test("memory keeps why a message did not reach the user, and no echo of one that did", async () => {
+  const remembered: string[] = [];
+  const call = (id: string, messages: string[]) => ({
+    kind: "pi.assistant",
+    model: [
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id, name: "send_to_user", arguments: { messages } }],
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      },
+    ],
+  });
+  const result = (toolCallId: string, text: string) => ({
+    kind: "pi.tool-result",
+    model: [
+      {
+        role: "toolResult",
+        toolCallId,
+        toolName: "send_to_user",
+        isError: false,
+        content: [{ type: "text", text }],
+      },
+    ],
+  });
+  const failure = "Error: 1 of 2 messages arrived, then: telegram post failed";
+  const entries = [
+    call("a", ["first"]),
+    result("a", "Sent 1."),
+    call("b", ["second", "third"]),
+    result("b", failure),
+  ];
+  const conversation = {
+    id: 1,
+    submit: async () => ({ id: 1 }),
+    entries: async () => ({ items: entries }),
+  };
+  const fakes = Layer.mergeAll(
+    fakeSettings,
+    Layer.succeed(Memory, {
+      append: (kind: string, text: string) =>
+        Effect.sync(() => void remembered.push(`${kind}: ${text}`)),
+    } as never),
+    Layer.succeed(Durable, {
+      harness: {
+        conversation: async () => conversation,
+        submission: async () => ({ wait: async () => ({ status: "done" }) }),
+      },
+      turnInputs: new Map(),
+      turnImages: new Map(),
+    } as never),
+    Layer.succeed(Models, { main: { provider: "p", id: "m" } } as never),
+    Layer.succeed(Handlers, {} as never),
+    Layer.succeed(WebChatClient, {} as never),
+    Layer.succeed(WebLive, {} as never),
+    Layer.succeed(GlobalSkills, { index: Effect.succeed([]) } as never),
+    Layer.succeed(ProfileStore, fakeProfileStore()),
+  );
+  const stores = Layer.mergeAll(Skills.layer, Intents.layer, Usage.layer, WebThreads.layer);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* (yield* State).putTurn({
+        chatId: "telegram:1",
+        conversationId: 1 as ConversationId,
+        requestId: "r1",
+        text: "hi",
+        submissions: [],
+        logged: false,
+      });
+      yield* (yield* Agent).finish("telegram:1");
+    }).pipe(
+      Effect.provide(
+        Agent.layer.pipe(
+          Layer.provide(Outbox.layer),
+          Layer.provideMerge(State.layer),
+          Layer.provide(stores),
+          Layer.provide(Sql.layer(driverOf(new DatabaseSync(":memory:")))),
+          Layer.provide(fakes),
+        ),
+      ),
+    ),
+  );
+  expect(remembered).toEqual(["agent: first", "agent: second", "agent: third", `echo: ${failure}`]);
+});
