@@ -4,7 +4,7 @@ import { expect } from "vite-plus/test";
 import {
   ArchiveError,
   Memory,
-  NODE_MAX,
+  MAX_NODE_UTF8_BYTES,
   PLACEHOLDER,
   Scheduler,
   Store,
@@ -47,7 +47,9 @@ import { property } from "./property.ts";
 const sourceOf = (s: Spec, index: number) => `${s.kind}: ${textOf(s, index)}`;
 
 const leafText = (source: string) =>
-  byteLength(source) <= NODE_MAX ? source : `S(${source.slice(0, 60).replace(/\n/g, " ")})`;
+  byteLength(source) <= MAX_NODE_UTF8_BYTES
+    ? source
+    : `S(${source.slice(0, 60).replace(/\n/g, " ")})`;
 
 const appendAll = (messages: readonly Spec[]) =>
   Effect.gen(function* () {
@@ -146,7 +148,7 @@ property(
       for (const request of model.requests) {
         expect(request.system).toBe(system);
         const prompt = request.messages[0]!.parts.join("");
-        expect(prompt).toContain("-".repeat(NODE_MAX));
+        expect(prompt).toContain("-".repeat(MAX_NODE_UTF8_BYTES));
         const leaf = /compress message (\d+) /.exec(prompt);
         if (!leaf) continue;
         const k = Number(leaf[1]);
@@ -157,7 +159,9 @@ property(
       const leaves = model.requests.filter((r) =>
         /compress message \d+ /.test(r.messages[0]!.parts.join("")),
       ).length;
-      expect(leaves).toBe(messages.filter((s, i) => byteLength(sourceOf(s, i)) > NODE_MAX).length);
+      expect(leaves).toBe(
+        messages.filter((s, i) => byteLength(sourceOf(s, i)) > MAX_NODE_UTF8_BYTES).length,
+      );
     }),
   { runs: 20 },
 );
@@ -180,10 +184,15 @@ property(
           config: { chatBudget: { hi: 1e9, lo: 1e9 } },
         },
       );
-      const fits = replies.findIndex((size) => size <= NODE_MAX);
+      const fits = replies.findIndex((size) => size <= MAX_NODE_UTF8_BYTES);
       const tries = fits < 0 ? 5 : fits + 1;
       const shortest = Math.min(...replies);
-      const kept = fits >= 0 ? replies[fits]! : shortest > NODE_MAX * 1.25 ? NODE_MAX : shortest;
+      const kept =
+        fits >= 0
+          ? replies[fits]!
+          : shortest > MAX_NODE_UTF8_BYTES * 1.25
+            ? MAX_NODE_UTF8_BYTES
+            : shortest;
       expect(model.requests).toHaveLength(tries);
       expect(line).toBe("y".repeat(kept));
       for (let k = 1; k < tries; k++) {
@@ -192,9 +201,9 @@ property(
         expect(turns[2 * k - 1]!.role).toBe("assistant");
         const feedback = turns[2 * k]!.parts[0]!;
         expect(feedback).toContain(
-          `Too long: your line is ${replies[k - 1]} bytes, over the ${NODE_MAX}-byte limit.`,
+          `Too long: your line is ${replies[k - 1]} bytes, over the ${MAX_NODE_UTF8_BYTES}-byte limit.`,
         );
-        expect(feedback).toContain(`${"y".repeat(NODE_MAX)}| ← LIMIT`);
+        expect(feedback).toContain(`${"y".repeat(MAX_NODE_UTF8_BYTES)}| ← LIMIT`);
       }
     }),
 );
@@ -571,7 +580,9 @@ property(
               }).pipe(Layer.provide(Layer.merge(Layer.succeedContext(stores), model))),
             ),
           );
-        const needModel = messages.filter((s, i) => byteLength(sourceOf(s, i)) > NODE_MAX).length;
+        const needModel = messages.filter(
+          (s, i) => byteLength(sourceOf(s, i)) > MAX_NODE_UTF8_BYTES,
+        ).length;
         yield* withModel(
           fakeSummarizer(newModel(), { reply: () => new Error("down") }),
           Effect.gen(function* () {

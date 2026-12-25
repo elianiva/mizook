@@ -1,5 +1,5 @@
 import type { BuiltIndex } from "./built.ts";
-import { BLOCK_LINES, PLACEHOLDER } from "./constants.ts";
+import { VIEW_LINES_PER_CACHE_BLOCK, PLACEHOLDER } from "./constants.ts";
 import { first, label, last, parent } from "./tree.ts";
 import type { Line, ViewBudget, ViewState } from "./types.ts";
 
@@ -144,7 +144,7 @@ export function render(
   for (const line of lines) {
     const text = (line.text ?? PLACEHOLDER).replace(/\n/g, " ");
     block += `${label(line.l, line.i)}|${text}\n`;
-    if (++count % BLOCK_LINES === 0) {
+    if (++count % VIEW_LINES_PER_CACHE_BLOCK === 0) {
       blocks.push(block);
       markIndex = blocks.length - 1;
       block = "";

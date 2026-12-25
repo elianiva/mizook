@@ -1,6 +1,6 @@
 import { Deferred, Duration, Effect, Option, Schedule, type Scope } from "effect";
 import { CompletionError, type StoreError } from "./errors.ts";
-import { MAX_TRIES, NODE_MAX } from "./constants.ts";
+import { ATTEMPTS_TO_FIT_LINE_IN_NODE, MAX_NODE_UTF8_BYTES } from "./constants.ts";
 import { leafTask, mergeTask, tooLong } from "./prompts.ts";
 import type { Scheduler, Task } from "./scheduler.ts";
 import type { Summarizer, Turn } from "./summarizer.ts";
@@ -29,19 +29,19 @@ export interface Compactor {
 
 const LABEL_HEAD = /^\d+\+\d+\|/;
 const TOLERATED_NODE_OVERSHOOT = 1.25;
-const MAX_KEPT_LINE_BYTES = NODE_MAX * TOLERATED_NODE_OVERSHOOT;
+const MAX_KEPT_LINE_BYTES = MAX_NODE_UTF8_BYTES * TOLERATED_NODE_OVERSHOOT;
 
 const retryTransientCompletionFailure = {
   times: 2,
   schedule: Schedule.exponential("500 millis"),
 };
 
-const fitsInNode = (text: string) => byteLength(text) <= NODE_MAX;
+const fitsInNode = (text: string) => byteLength(text) <= MAX_NODE_UTF8_BYTES;
 
 const stripLabelHead = (line: string) => line.replace(LABEL_HEAD, "");
 
 const cutIfFarOverNodeLimit = (line: string) =>
-  byteLength(line) > MAX_KEPT_LINE_BYTES ? takeBytes(line, NODE_MAX) : line;
+  byteLength(line) > MAX_KEPT_LINE_BYTES ? takeBytes(line, MAX_NODE_UTF8_BYTES) : line;
 
 interface Waiter {
   check: () => boolean;
@@ -78,7 +78,7 @@ export const makeCompactor = Effect.fnUntraced(function* (
       { role: "user", parts: [...view.blocks, `${view.closing}\n\n${task}`] },
     ];
     let shortestLine: string | undefined;
-    for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+    for (let attempt = 0; attempt < ATTEMPTS_TO_FIT_LINE_IN_NODE; attempt++) {
       const reply = yield* deps.summarizer
         .complete({ system: deps.system, messages: [...conversation] })
         .pipe(
@@ -93,7 +93,7 @@ export const makeCompactor = Effect.fnUntraced(function* (
       if (fitsInNode(line)) return line;
       conversation.push(
         { role: "assistant", parts: [reply] },
-        { role: "user", parts: [tooLong(size, takeBytes(line, NODE_MAX))] },
+        { role: "user", parts: [tooLong(size, takeBytes(line, MAX_NODE_UTF8_BYTES))] },
       );
     }
     if (shortestLine === undefined)

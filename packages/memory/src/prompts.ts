@@ -1,4 +1,4 @@
-import { NODE_MAX } from "./constants.ts";
+import { MAX_NODE_UTF8_BYTES } from "./constants.ts";
 import { label } from "./tree.ts";
 
 export interface PromptOptions {
@@ -88,11 +88,11 @@ told the line is too long, shorten it. Non-ASCII characters cost 2-4 bytes.`;
   return extra ? `${prompt}\n\n# The user's instructions\n\n${extra}` : prompt;
 }
 
-export const RULER = "-".repeat(NODE_MAX);
+export const RULER = "-".repeat(MAX_NODE_UTF8_BYTES);
 
 export function leafTask(id: number, source: string): string {
   return `Compaction: compress message ${id} into one line of at most
-${NODE_MAX} bytes (about 70 words), the length of this ruler:
+${MAX_NODE_UTF8_BYTES} bytes (about 70 words), the length of this ruler:
 ${RULER}
 <input>
 ${source}
@@ -108,7 +108,7 @@ export function mergeTask(
   textB: string,
 ): string {
   return `Compaction: merge lines ${label(a.l, a.i)} and ${label(b.l, b.i)}, adjacent, into one line of at most
-${NODE_MAX} bytes (about 70 words), the length of this ruler:
+${MAX_NODE_UTF8_BYTES} bytes (about 70 words), the length of this ruler:
 ${RULER}
 <chat> may hold their messages, ${firstMessage} to ${lastMessage}, in more detail: take details
 of them from there too.
@@ -119,7 +119,7 @@ ${textB}
 }
 
 export function tooLong(size: number, firstBytes: string): string {
-  return `Too long: your line is ${size} bytes, over the ${NODE_MAX}-byte limit. Write
+  return `Too long: your line is ${size} bytes, over the ${MAX_NODE_UTF8_BYTES}-byte limit. Write
 the whole line again for the same <input>, cutting just enough of the
 least valuable items to fit before this cut:
 ${firstBytes}| ← LIMIT`;

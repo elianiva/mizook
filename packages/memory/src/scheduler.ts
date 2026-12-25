@@ -1,5 +1,5 @@
 import type { BuiltIndex } from "./built.ts";
-import { CONCURRENCY, UNBUILT_WINDOW } from "./constants.ts";
+import { MAX_PARALLEL_COMPACTION_CALLS, MAX_UNBUILT_LEAVES_BEFORE_NEXT_LEAF } from "./constants.ts";
 import { parent } from "./tree.ts";
 
 export type Task = { kind: "leaf"; i: number } | { kind: "merge"; l: number; i: number };
@@ -18,8 +18,8 @@ export class Scheduler {
   constructor(
     private readonly built: BuiltIndex,
     private readonly messageCount: () => number,
-    private readonly maxRunning = CONCURRENCY,
-    private readonly maxStartedUnbuiltLeaves = UNBUILT_WINDOW,
+    private readonly maxRunning = MAX_PARALLEL_COMPACTION_CALLS,
+    private readonly maxStartedUnbuiltLeaves = MAX_UNBUILT_LEAVES_BEFORE_NEXT_LEAF,
   ) {}
 
   init(): void {

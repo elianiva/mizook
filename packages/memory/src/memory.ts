@@ -1,7 +1,12 @@
 import { Context, DateTime, type Duration, Effect, Layer, Semaphore } from "effect";
 import { BuiltIndex } from "./built.ts";
 import { makeCompactor } from "./compactor.ts";
-import { CHAT_BUDGET, COMPACTION_BUDGET, CONCURRENCY, PLACEHOLDER } from "./constants.ts";
+import {
+  CHAT_BUDGET,
+  COMPACTION_BUDGET,
+  MAX_PARALLEL_COMPACTION_CALLS,
+  PLACEHOLDER,
+} from "./constants.ts";
 import { StoreError, ZoomError } from "./errors.ts";
 import { systemPrompt } from "./prompts.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -134,7 +139,11 @@ const make = Effect.fnUntraced(function* (config: MemoryConfig) {
     return store.saveViews({ chat: chatView.state(), compaction: compactionView.state() });
   });
 
-  const scheduler = new Scheduler(built, () => total, config.concurrency ?? CONCURRENCY);
+  const scheduler = new Scheduler(
+    built,
+    () => total,
+    config.concurrency ?? MAX_PARALLEL_COMPACTION_CALLS,
+  );
   const compactor = yield* makeCompactor({
     scheduler,
     system,
