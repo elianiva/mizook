@@ -50,9 +50,6 @@ import { Model, PendingImage } from "./model.ts";
 import { liveThread, sendFrame } from "./live.ts";
 import { AppRoute, routeHref, routeThread, urlToAppRoute } from "./route.ts";
 
-export const Flags = Schema.Struct({ anchorId: Schema.String });
-export type Flags = typeof Flags.Type;
-
 const NavigateInternal = Command.define("NavigateInternal", {
   args: { url: Schema.String },
   messages: [Message.CompletedNavigation],
@@ -446,10 +443,9 @@ const applyBootstrap = (model: Model, data: ChatState) => {
   };
 };
 
-export const init = (flags: Flags, url: Url) => {
+export const init = (url: Url) => {
   const route = urlToAppRoute(url);
   const model = Model.make({
-    anchorId: flags.anchorId,
     route,
     bootstrap: AsyncData.Idle(),
     chat: Option.none(),

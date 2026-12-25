@@ -19,7 +19,6 @@ const bind = (element: HTMLElement) =>
         slot: "trigger",
         props: {},
         state: Dialog.init({ key: "help" }),
-        anchor: "",
       }).f(element, liveViewStateChanges),
     ),
   );
@@ -48,7 +47,6 @@ test("a bound element moved out of the anchor subtree is unbound, loudly", async
         slot: "trigger",
         props: {},
         state: Dialog.init({ key: "help" }),
-        anchor: "",
       }).f(inside, liveViewStateChanges),
     ),
   );

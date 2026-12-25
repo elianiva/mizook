@@ -129,21 +129,19 @@ export const BindPart = Mount.defineStream("BindUiPart", {
     slot: Schema.String,
     props: Schema.Record(Schema.String, Schema.Unknown),
     state: Schema.Unknown,
-    /** The app id the part was rendered with (`PartsConfig.anchor`). Empty: the lone registry. */
-    anchor: Schema.String,
   },
   messages: [Message],
   // The registry check runs before the Stream exists, so a failure in dev is the
   // Mount's own failure (Foldkit logs it as an unhandled Mount failure). Inside
   // `Stream.callback` it would die in a forked fiber and the Stream would hang.
-  execute: ({ element, component, key, slot, props, state, anchor }) =>
+  execute: ({ element, component, key, slot, props, state }) =>
     Stream.unwrap(
       Effect.gen(function* () {
         // A Mount cannot `yield*` the Resource: its static requirement is only
         // Scope, and the context it runs in holds Foldkit's own services, not the
         // app's Resources. The layer leaves the same registry on an element above
         // the app, and the Mount finds it from its own element.
-        const registry = findRegistry(element, anchor);
+        const registry = findRegistry(element);
         const binding = Option.flatMap(registry, (r) =>
           Option.fromNullishOr(r.bindings.get(component)),
         );
@@ -157,7 +155,7 @@ export const BindPart = Mount.defineStream("BindUiPart", {
           const unbound = `${component}:${slot}`;
           element.setAttribute(UNBOUND_ATTRIBUTE, unbound);
           const reason = Option.isNone(registry)
-            ? "no registry above this element for its anchor (is kit.layer(container) provided, and is the part inside the anchor's subtree?)"
+            ? "no registry above this element (is kit.layer(container) provided, and is the part inside the anchor's subtree?)"
             : Option.isNone(binding)
               ? `the registry has no binding for "${component}"`
               : "the element is not an HTMLElement";
@@ -234,8 +232,6 @@ export const syncUiState = Command.define("SyncUiState", {
 export type PartsConfig<AppMessage> = Readonly<{
   /** Wraps ui-sdk's Message into the app's. */
   toMessage: (message: Message) => AppMessage;
-  /** The container id of the app, when several apps share one parent. See `registry.ts`. */
-  anchor?: string;
 }>;
 
 export type Part<AppMessage> = (
@@ -293,7 +289,6 @@ export const makeParts =
                     slot,
                     props,
                     state,
-                    anchor: config.anchor ?? "",
                   }),
                   config.toMessage,
                 ),

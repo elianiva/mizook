@@ -23,7 +23,6 @@ export const PendingImage = Schema.Struct({
 export type PendingImage = typeof PendingImage.Type;
 
 export const Model = Schema.Struct({
-  anchorId: Schema.String,
   route: AppRoute,
   bootstrap: BootstrapData.schema,
   chat: Schema.Option(ChatState),

@@ -39,7 +39,6 @@ type H = HtmlBuilder<Message>;
 
 const configOf = (model: Model): PartsConfig<Message> => ({
   toMessage: (message: UiMessage) => Message.GotUiMessage({ message }),
-  anchor: model.anchorId,
 });
 
 type Tone = "primary" | "line" | "ghost" | "danger";

@@ -4,10 +4,9 @@ import { Effect, Exit, Fiber, Option, Stream } from "effect";
 import { liveViewStateChanges } from "foldkit/mount";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Dialog, BindPart, Ui } from "./index.ts";
-import { liveInstance } from "./internal/bind.ts";
 import { findRegistry, UNBOUND_ATTRIBUTE } from "./registry.ts";
 
-const part = (element: HTMLElement, anchor = "") =>
+const part = (element: HTMLElement) =>
   Stream.runDrain(
     BindPart({
       component: "dialog",
@@ -15,23 +14,18 @@ const part = (element: HTMLElement, anchor = "") =>
       slot: "trigger",
       props: {},
       state: Dialog.init({ key: "help" }),
-      anchor,
     }).f(element, liveViewStateChanges),
   );
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** A parent in the document, with one container per id, each holding a root the app "rendered". */
-const apps = (ids: ReadonlyArray<string>) => {
+/** A parent in the document, with a container and the root the app "rendered" beside it. */
+const mountApp = () => {
   const parent = document.body.appendChild(document.createElement("div"));
-  return ids.map((id) => {
-    const container = parent.appendChild(document.createElement("div"));
-    container.id = id;
-    Ui.layerOf([Dialog.component], container);
-    const root = parent.appendChild(document.createElement("main"));
-    const trigger = root.appendChild(document.createElement("button"));
-    return { container, root, trigger, parent };
-  });
+  const container = parent.appendChild(document.createElement("div"));
+  Ui.layerOf([Dialog.component], container);
+  const root = parent.appendChild(document.createElement("main"));
+  return { trigger: root.appendChild(document.createElement("button")) };
 };
 
 afterEach(() => {
@@ -57,65 +51,14 @@ test("outside dev it marks the element and logs, and does not throw", async () =
   error.mockRestore();
 });
 
-test("a lone app binds without an anchor id", async () => {
-  const [app] = apps(["root"]);
-  const fiber = Effect.runFork(part(app!.trigger));
+test("a part under the app's container binds to its registry", async () => {
+  const app = mountApp();
+  const fiber = Effect.runFork(part(app.trigger));
   await tick();
-  expect(app!.trigger.hasAttribute(UNBOUND_ATTRIBUTE)).toBe(false);
-  const registry = findRegistry(app!.trigger, "root");
+  expect(app.trigger.hasAttribute(UNBOUND_ATTRIBUTE)).toBe(false);
+  const registry = findRegistry(app.trigger);
   expect(Option.isSome(registry)).toBe(true);
   await Effect.runPromise(Fiber.interrupt(fiber));
-});
-
-test("two apps under one parent stay apart when parts carry their anchor", async () => {
-  const [a, b] = apps(["a", "b"]);
-  const fiberA = Effect.runFork(part(a!.trigger, "a"));
-  const fiberB = Effect.runFork(part(b!.trigger, "b"));
-  await tick();
-  const regA = findRegistry(a!.trigger, "a");
-  const regB = findRegistry(b!.trigger, "b");
-  const registryA = Option.getOrUndefined(regA)!;
-  const registryB = Option.getOrUndefined(regB)!;
-  expect(registryA).toBeDefined();
-  expect(registryB).toBeDefined();
-  expect(registryA).not.toBe(registryB);
-  expect(liveInstance(registryA, "dialog", "help")).toBeDefined();
-  expect(liveInstance(registryB, "dialog", "help")).toBeDefined();
-  expect(liveInstance(registryA, "dialog", "help")).not.toBe(
-    liveInstance(registryB, "dialog", "help"),
-  );
-  await Effect.runPromise(Fiber.interrupt(fiberA));
-  await Effect.runPromise(Fiber.interrupt(fiberB));
-});
-
-test("with two apps, a part with no anchor id, or the wrong one, is unbound loudly", async () => {
-  const [a] = apps(["a", "b"]);
-  for (const anchor of ["", "c"]) {
-    const el = a!.root.appendChild(document.createElement("button"));
-    const exit = await Effect.runPromiseExit(part(el, anchor));
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(el.getAttribute(UNBOUND_ATTRIBUTE)).toBe("dialog:trigger");
-  }
-});
-
-test("the layer returns the anchor id, so a counter id is usable", async () => {
-  const parent = document.body.appendChild(document.createElement("div"));
-  const make = (id: string) => {
-    const container = parent.appendChild(document.createElement("div"));
-    container.id = id;
-    const { anchorId } = Ui.layerOf([Dialog.component], container);
-    const root = parent.appendChild(document.createElement("main"));
-    return { anchorId, trigger: root.appendChild(document.createElement("button")) };
-  };
-  const apps = [make(""), make(""), make("x"), make("x")];
-  expect(apps.map((app) => app.anchorId)).toEqual(["app-0", "app-1", "x", "app-3"]);
-  // Each part, rendered with the id its layer returned, binds to its own registry.
-  const fibers = apps.map((app) => Effect.runFork(part(app.trigger, app.anchorId)));
-  await tick();
-  for (const app of apps) expect(app.trigger.hasAttribute(UNBOUND_ATTRIBUTE)).toBe(false);
-  const registries = apps.map((app) => findRegistry(app.trigger, app.anchorId));
-  expect(new Set(registries.map(Option.getOrUndefined)).size).toBe(4);
-  for (const fiber of fibers) await Effect.runPromise(Fiber.interrupt(fiber));
 });
 
 test("an app rendering into body anchors on body, the ceiling of the walk", async () => {
@@ -126,5 +69,5 @@ test("an app rendering into body anchors on body, the ceiling of the walk", asyn
   await tick();
   expect(trigger.hasAttribute(UNBOUND_ATTRIBUTE)).toBe(false);
   await Effect.runPromise(Fiber.interrupt(fiber));
-  Reflect.deleteProperty(document.body, Symbol.for("foldlab.ui.registries"));
+  Reflect.deleteProperty(document.body, Symbol.for("foldlab.ui.registry"));
 });

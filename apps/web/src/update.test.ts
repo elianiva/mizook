@@ -48,7 +48,7 @@ const opened = (threadId: string): Model => {
     error: Option.none(),
   };
   return run(
-    init({ anchorId: "app" }, url).model,
+    init(url).model,
     Message.Synced({ view }),
     Message.ClickedThread({ id: threadId }),
     Message.LiveOpened({ threadId }),
