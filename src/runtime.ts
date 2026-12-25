@@ -1,6 +1,6 @@
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { Memory } from "@mizook/memory";
-import { sqliteStore } from "@mizook/memory/sqlite";
+import { sqliteStore, type SqlDriver } from "@mizook/memory/sqlite";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { Agent } from "./agent.ts";
@@ -38,7 +38,7 @@ import { WebChatClient } from "./chat/web-chat-client.ts";
 import { WebLive, WebSockets, type SocketsOf } from "./chat/web-live.ts";
 import { WebThread } from "./chat/web-thread.ts";
 import { Skills } from "./skills.ts";
-import { Sql, type SqlDriver } from "./sql.ts";
+import { Sql } from "./sql.ts";
 import { SummarizerLive } from "./summarizer.ts";
 import { PERSONA } from "./persona.ts";
 import { TOOL_GUIDE } from "./tools.ts";
@@ -60,6 +60,13 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
   const sql: SqlDriver = {
     all: <T>(query: string, ...params: unknown[]) =>
       sharedDatabase.all(query, ...(params as never[])) as Promise<T[]>,
+    transaction: (f) =>
+      sharedDatabase.transaction((tx) =>
+        f({
+          all: <T>(query: string, ...params: unknown[]) =>
+            tx.all(query, ...(params as never[])) as Promise<T[]>,
+        }),
+      ),
   };
   const sqlLayer = Sql.layer(sql);
   const usage = Usage.layer.pipe(Layer.provideMerge(sqlLayer));

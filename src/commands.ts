@@ -52,6 +52,12 @@ export class Commands extends Context.Service<
           return said;
         });
 
+      const restoreFailed = (error: { readonly message: string }) =>
+        Effect.as(
+          Effect.logError("restore failed", error),
+          `The restore failed: ${error.message}. ${self.slug} got none of the messages, so you can run it again.`,
+        );
+
       const run = Effect.fn("Commands.run")(function* (place: string, text: string) {
         const match = /^\/([a-z_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/.exec(text);
         if (!match) return undefined;
@@ -245,6 +251,49 @@ export class Commands extends Context.Service<
           }
           case "export":
             return `Your export of ${self.slug} (works for one hour): ${yield* backup.exportLink.pipe(Effect.orDie)}`;
+          case "restore": {
+            const [wanted = "", day] = arg.split(/\s+/);
+            const live = yield* agents.all;
+            const backups = (yield* backup.saved.pipe(Effect.orDie)).map((saved) => {
+              const slug = live.find((a) => a.doName === saved.doName)?.slug;
+              return {
+                ...saved,
+                day: saved.takenAt.slice(0, 10),
+                agent: slug ?? saved.doName.replace(/^agent:/, ""),
+                deleted: slug === undefined,
+              };
+            });
+            if (wanted === "") {
+              if (backups.length === 0) return "No backups yet.";
+              const lines = [...new Set(backups.map((b) => b.agent))].map((name) => {
+                const own = backups.filter((b) => b.agent === name);
+                const days = [...new Set(own.map((b) => b.day))];
+                return `- ${name}${own[0]!.deleted ? " (deleted)" : ""}: ${days.join(", ")}`;
+              });
+              return `${lines.join("\n")}\nFill an agent that has no messages with /restore <agent> for the newest backup, or /restore <agent> <date>.`;
+            }
+            const chosen = backups.findLast(
+              (b) => b.agent === wanted && (day === undefined || b.day === day),
+            );
+            if (!chosen)
+              return `No backup of "${wanted}"${day === undefined ? "" : ` from ${day}`}. /restore lists them.`;
+            return yield* backup.restore(chosen.key).pipe(
+              Effect.tap(() => agents.reloadAgent(self.doName)),
+              Effect.map(({ messages, skipped }) =>
+                [
+                  `Restored ${messages} messages of ${wanted} from ${chosen.day} into ${self.slug}. Wait a few seconds while it reloads.`,
+                  ...(skipped.length === 0 ? [] : ["Left out:", ...skipped.map((s) => `- ${s}`)]),
+                ].join("\n"),
+              ),
+              Effect.catchTags({
+                ArchiveError: restoreFailed,
+                BlobError: restoreFailed,
+                StateError: restoreFailed,
+                StoreError: restoreFailed,
+                ToolError: restoreFailed,
+              }),
+            );
+          }
           case "help":
             return COMMANDS.map((c) => `/${c.command}: ${c.description}`).join("\n");
           default:

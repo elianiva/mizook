@@ -43,6 +43,7 @@ import {
   type Spec,
 } from "./helpers.ts";
 import { property } from "./property.ts";
+import { driverOf } from "../../../test/sqlite.ts";
 
 const sourceOf = (s: Spec, index: number) => `${s.kind}: ${textOf(s, index)}`;
 
@@ -57,8 +58,7 @@ const appendAll = (messages: readonly Spec[]) =>
     for (const [index, s] of messages.entries()) yield* memory.append(s.kind, textOf(s, index));
   });
 
-const sqlite = (db: DatabaseSync) =>
-  sqliteStore({ all: (sql, ...params) => db.prepare(sql).all(...(params as never[])) as never });
+const sqlite = (db: DatabaseSync) => sqliteStore(driverOf(db));
 
 const powerOfTwo = (n: number) => n >= 1 && (n & (n - 1)) === 0;
 

@@ -1,8 +1,22 @@
 import { AGENT_SLUG } from "@mizook/admin-api";
-import { Arbitrary, Schema } from "effect";
-import { expect } from "vite-plus/test";
+import { Arbitrary, Effect, Layer, Schema } from "effect";
+import { DatabaseSync } from "node:sqlite";
+import { expect, test } from "vite-plus/test";
+import { Agent } from "../src/agent.ts";
+import { Backup } from "../src/backup.ts";
 import { COMMANDS, menuWith } from "../src/command-list.ts";
+import { Commands } from "../src/commands.ts";
+import { InvalidInput } from "../src/errors.ts";
+import { Agents, AutomationsClient, GlobalSkills, ProfileStore } from "../src/host.ts";
+import { Intents } from "../src/intents.ts";
+import { Policies } from "../src/policies.ts";
+import { Skills } from "../src/skills.ts";
+import { Sql } from "../src/sql.ts";
+import { State } from "../src/state.ts";
+import { Usage } from "../src/usage.ts";
+import { agentInfo, fakeAgents, fakeProfileStore, fakeSelf, fakeSettings } from "./fake-host.ts";
 import { property, text } from "./property.ts";
+import { driverOf } from "./sqlite.ts";
 
 const RESERVED = [...COMMANDS.map((c) => c.command), "start"];
 
@@ -71,3 +85,74 @@ property(
     });
   },
 );
+
+test("/restore lists backups by agent and day, and restores the newest one of the day asked for", () => {
+  const restored: string[] = [];
+  const reloaded: string[] = [];
+  let refusal: string | undefined;
+  const saved = [
+    ["agent:gone1", "2026-12-01T03:00:00.000Z"],
+    ["agent:x7", "2026-12-23T01:00:00.000Z"],
+    ["agent:x7", "2026-12-23T23:00:00.000Z"],
+    ["agent:x7", "2026-12-24T23:00:00.000Z"],
+  ].map(([doName, takenAt]) => ({
+    key: `${doName}/${takenAt}`,
+    doName: doName!,
+    takenAt: takenAt!,
+  }));
+  const fakes = Layer.mergeAll(
+    fakeSettings,
+    fakeSelf,
+    Layer.succeed(ProfileStore, fakeProfileStore()),
+    Layer.succeed(
+      Agents,
+      fakeAgents({
+        all: Effect.succeed([agentInfo({ id: "x7", slug: "grok", name: "Grok" })]),
+        reloadAgent: (doName) => Effect.sync(() => void reloaded.push(doName)),
+      }),
+    ),
+    Layer.succeed(Backup, {
+      saved: Effect.succeed(saved),
+      restore: (key: string) =>
+        refusal === undefined
+          ? Effect.sync(() => {
+              restored.push(key);
+              return { messages: 5, skipped: ["skill x: too long"] };
+            })
+          : Effect.fail(new InvalidInput({ reason: refusal })),
+    } as never),
+    Layer.succeed(Agent, {} as never),
+    Layer.succeed(GlobalSkills, {} as never),
+    Layer.succeed(AutomationsClient, {} as never),
+  );
+  const stores = Layer.mergeAll(
+    State.layer,
+    Intents.layer,
+    Policies.layer,
+    Skills.layer,
+    Usage.layer,
+  ).pipe(Layer.provide(Sql.layer(driverOf(new DatabaseSync(":memory:")))));
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const send = (message: string) =>
+        Commands.use((commands) => commands.run("telegram:7", message));
+      expect((yield* send("/restore"))!.split("\n").slice(0, 2)).toEqual([
+        "- gone1 (deleted): 2026-12-01",
+        "- grok: 2026-12-23, 2026-12-24",
+      ]);
+      expect(yield* send("/restore nobody")).toContain('No backup of "nobody"');
+      expect(yield* send("/restore grok 2026")).toContain("from 2026");
+      expect(restored).toEqual([]);
+
+      expect(yield* send("/restore grok")).toContain("- skill x: too long");
+      yield* send("/restore grok 2026-12-23");
+      yield* send("/restore gone1");
+      expect(restored).toEqual([saved[3]!.key, saved[2]!.key, saved[0]!.key]);
+      expect(reloaded).toEqual(["agent:a1", "agent:a1", "agent:a1"]);
+
+      refusal = "it has messages";
+      expect(yield* send("/restore grok")).toBe("it has messages");
+      expect(reloaded).toHaveLength(3);
+    }).pipe(Effect.provide(Commands.layer.pipe(Layer.provide(stores), Layer.provide(fakes)))),
+  );
+});

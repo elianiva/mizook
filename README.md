@@ -45,8 +45,8 @@ Telegram ─webhook─▶ Worker (src/worker.ts)            checks the secret, a
 - **Executor:** the `tools.executor` namespace over MCP: skills, search, describe, call and execute. A call that needs approval shows Approve, Always allow and Deny buttons in the chat; the press resumes it and the agent sees the result. `/policies allow|ask|deny <match>` sets standing rules, and an approval expires after 30 minutes. Use the plain `/mcp` URL (model mode).
 - **Files:** attachments are stored. Text is read directly, voice notes are transcribed, images are described, and PDF or Office files are converted by Workers AI. `tools.files.read` reads a stored one later.
 - **Receipt:** a 👀 reaction means the message reached the bot. Typing starts when the model does, so an eye without typing is a slow model, not a lost message.
-- **Commands:** `/stop /cost /model /instructions /timezone /budget /agent /agents /name /profile /skills /intents /policies /automations /runs /export`, plus `/<slug>` for each agent.
-- **Portability:** `/export` gives a tar in the design's layout (`main/`, `tree/`, `view.json`) plus `skills.json`, `intents.json`, `policies.json`, `settings.json` and artifacts. A nightly backup of every agent goes to R2 (14 kept).
+- **Commands:** `/stop /cost /model /instructions /timezone /budget /agent /agents /name /profile /skills /intents /policies /automations /runs /export /restore`, plus `/<slug>` for each agent.
+- **Portability:** `/export` gives a tar in the design's layout (`main/`, `tree/`, `view.json`) plus `skills.json`, `intents.json`, `policies.json`, `settings.json` and artifacts. A nightly backup of every agent goes to R2 (14 kept). `/restore` lists them, deleted agents included, and `/restore <agent> [YYYY-MM-DD]` fills an agent that has no messages from one of up to 20 MB. It never overwrites messages: to go back in time, create a new agent and restore into that.
 
 ## Setup
 

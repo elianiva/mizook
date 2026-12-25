@@ -1,9 +1,9 @@
-import { fromFiles, pageFiles, Store, type ArchiveError, type StoreError } from "@mizook/memory";
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
+import { ArchiveError, fromFiles, pageFiles, Store, type StoreError } from "@mizook/memory";
+import { Context, Effect, Layer, Option, Schema, Semaphore, Stream } from "effect";
 import { Artifacts } from "./artifacts.ts";
 import { Blobs } from "./blobs.ts";
 import { Settings } from "./config.ts";
-import type { BlobError, StateError, ToolError } from "./errors.ts";
+import { InvalidInput, type BlobError, type StateError, type ToolError } from "./errors.ts";
 import { unguessableToken } from "./hooks.ts";
 import { Intents } from "./intents.ts";
 import { Policies } from "./policies.ts";
@@ -20,6 +20,27 @@ const BACKUP_INTERVAL_MS = 24 * HOUR_MS;
 const EXPORT_LINK_LIFETIME_MS = HOUR_MS;
 /** Memory rows read at once while writing an archive. */
 const MEMORY_PAGE = 200;
+/**
+ * The largest archive a restore reads. It holds the archive and its decoded messages at once, and
+ * a Durable Object that passes 128 MB is reset.
+ */
+export const MAX_RESTORE_BYTES = 20_000_000;
+
+const BACKUPS_PREFIX = "backup/";
+
+/** One nightly archive. */
+export interface SavedBackup {
+  readonly key: string;
+  /** The object name of the agent it was taken of, which may be deleted since. */
+  readonly doName: string;
+  readonly takenAt: string;
+}
+
+export interface Restored {
+  readonly messages: number;
+  /** What the archive holds that this agent refused, each with the reason. */
+  readonly skipped: ReadonlyArray<string>;
+}
 
 const StringsFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const ArtifactsFile = Schema.fromJsonString(
@@ -73,7 +94,14 @@ export class Backup extends Context.Service<
     readonly exportLink: Effect.Effect<string, BackupError>;
     backupIfDue(now: number): Effect.Effect<boolean, BackupError>;
     readonly nextBackupAt: Effect.Effect<number | undefined, StateError>;
-    restoreTar(bytes: Uint8Array): Effect.Effect<void, BackupError | ToolError>;
+    /** Every agent's nightly archives, oldest first for each agent. */
+    readonly saved: Effect.Effect<ReadonlyArray<SavedBackup>, BlobError>;
+    /**
+     * Fills this agent from an archive. Refuses an agent that has messages, and reads the whole
+     * archive before it writes. The messages go in last and at once, so a restore that fails
+     * leaves the agent without any and can run again.
+     */
+    restore(key: string): Effect.Effect<Restored, BackupError | InvalidInput>;
   }
 >()("mizook/Backup") {
   static readonly layer = Layer.effect(
@@ -89,6 +117,7 @@ export class Backup extends Context.Service<
       const { publicUrl } = yield* Settings;
       const self = yield* Self;
       const agentDurableObjectName = self.doName;
+      const oneRestoreAtATime = (yield* Semaphore.make(1)).withPermits(1);
 
       /** Everything but memory, which is small enough to read whole: settings, skills, and the rest. */
       const smallFiles = Effect.gen(function* () {
@@ -218,11 +247,13 @@ export class Backup extends Context.Service<
           // a day instead of every wake.
           yield* scheduleNextBackup();
           yield* blobs.putStream(
-            `backup/${agentDurableObjectName}/${new Date(now).toISOString()}.tar`,
+            `${BACKUPS_PREFIX}${agentDurableObjectName}/${new Date(now).toISOString()}.tar`,
             archive,
             { contentType: "application/x-tar" },
           );
-          const backupsOldestFirst = yield* blobs.list(`backup/${agentDurableObjectName}/`);
+          const backupsOldestFirst = yield* blobs.list(
+            `${BACKUPS_PREFIX}${agentDurableObjectName}/`,
+          );
           const expiredCount = Math.max(0, backupsOldestFirst.length - BACKUPS_KEPT);
           for (const expired of backupsOldestFirst.slice(0, expiredCount)) {
             yield* blobs.delete(expired);
@@ -237,69 +268,111 @@ export class Backup extends Context.Service<
         nextBackupAt: Effect.map(state.meta("next_backup"), (v) =>
           v === undefined ? undefined : Number(v),
         ),
-        restoreTar: (bytes) =>
-          Effect.gen(function* () {
-            const files = yield* unpackTar(bytes);
-            const text = (name: string) =>
-              files[name] === undefined ? undefined : new TextDecoder().decode(files[name]);
-            const memory = Object.fromEntries(
-              Object.entries(files)
-                .filter(
-                  ([name]) =>
-                    name.startsWith("main/") || name.startsWith("tree/") || name === "view.json",
-                )
-                .map(([name, body]) => [name, new TextDecoder().decode(body)]),
-            );
-            yield* store.restore(yield* fromFiles(memory));
-            const settings = text("settings.json");
-            if (settings) {
-              const own = yield* Schema.decodeEffect(StringsFile)(settings).pipe(Effect.orDie);
-              for (const [key, value] of Object.entries(own))
-                yield* state.setMeta(`setting:${key}`, value);
-            }
-            const skillsText = text("skills.json");
-            if (skillsText) {
-              const all = yield* Schema.decodeEffect(SkillsFile)(skillsText).pipe(Effect.orDie);
-              for (const { name, description, body, pinned } of all) {
-                yield* skills.save(name, description, body).pipe(Effect.ignore);
-                if (pinned) yield* skills.pin(name).pipe(Effect.ignore);
-              }
-            }
-            const intentsText = text("intents.json");
-            if (intentsText) {
-              const all = yield* Schema.decodeEffect(IntentsFile)(intentsText).pipe(Effect.orDie);
-              for (const intent of all) {
-                yield* intents
-                  .restore({ ...intent, lastFired: intent.lastFired ?? undefined })
-                  .pipe(Effect.ignore);
-              }
-            }
-            const policiesText = text("policies.json");
-            if (policiesText) {
-              const all = yield* Schema.decodeEffect(PoliciesFile)(policiesText).pipe(Effect.orDie);
-              for (const { match, decision } of all) {
-                yield* policies.add(match, decision).pipe(Effect.ignore);
-              }
-            }
-            const meta = text("artifacts.json");
-            if (meta) {
-              const all = yield* Schema.decodeEffect(ArtifactsFile)(meta).pipe(Effect.orDie);
-              for (const { name, contentType, visibility = "private" } of all) {
+        saved: Effect.map(blobs.list(BACKUPS_PREFIX), (keys) =>
+          keys.map((key) => {
+            const nameEnd = key.lastIndexOf("/");
+            return {
+              key,
+              doName: key.slice(BACKUPS_PREFIX.length, nameEnd),
+              takenAt: key.slice(nameEnd + 1).replace(/\.tar$/, ""),
+            };
+          }),
+        ),
+        restore: (key) =>
+          oneRestoreAtATime(
+            Effect.gen(function* () {
+              if ((yield* store.messageCount) > 0)
+                return yield* new InvalidInput({
+                  reason: `${self.slug} already has messages, and a restore never overwrites them. Create a new agent, send /agent <its slug>, then run /restore again before you say anything else to it.`,
+                });
+              const size = yield* blobs.size(key);
+              if (size !== undefined && size > MAX_RESTORE_BYTES)
+                return yield* new InvalidInput({
+                  reason: `That backup holds ${Math.ceil(size / 1_000_000)} MB, and an agent can restore at most ${MAX_RESTORE_BYTES / 1_000_000} MB.`,
+                });
+              const blob = yield* blobs.get(key);
+              if (!blob)
+                return yield* new InvalidInput({ reason: "I could not find that backup." });
+
+              const files = yield* unpackTar(blob.body);
+              const decoder = new TextDecoder();
+              const read = <A>(name: string, schema: Schema.Codec<A, string>, missing: A) => {
+                const body = files[name];
+                return body === undefined
+                  ? Effect.succeed(missing)
+                  : Schema.decodeEffect(schema)(decoder.decode(body)).pipe(
+                      Effect.mapError(
+                        (cause) => new ArchiveError({ reason: `${name}: ${cause.message}` }),
+                      ),
+                    );
+              };
+              const snapshot = yield* fromFiles(
+                Object.fromEntries(
+                  Object.entries(files)
+                    .filter(
+                      ([name]) =>
+                        name.startsWith("main/") ||
+                        name.startsWith("tree/") ||
+                        name === "view.json",
+                    )
+                    .map(([name, body]) => [name, decoder.decode(body)]),
+                ),
+              );
+              const ownSettings = yield* read("settings.json", StringsFile, {});
+              const savedSkills = yield* read("skills.json", SkillsFile, []);
+              const savedIntents = yield* read("intents.json", IntentsFile, []);
+              const savedPolicies = yield* read("policies.json", PoliciesFile, []);
+              const savedArtifacts = yield* Effect.forEach(
+                yield* read("artifacts.json", ArtifactsFile, []),
+                (artifact) =>
+                  Effect.map(
+                    read(`artifacts-data/${artifact.name}.json`, StringsFile, {}),
+                    (data) => ({ ...artifact, data }),
+                  ),
+              );
+
+              const skipped: string[] = [];
+              const skip = (what: string) => (error: { readonly reason: string }) =>
+                Effect.sync(() => void skipped.push(`${what}: ${error.reason}`));
+
+              for (const [name, value] of Object.entries(ownSettings))
+                yield* state.setMeta(`setting:${name}`, value);
+              for (const { name, description, body, pinned } of savedSkills)
+                yield* skills
+                  .save(name, description, body)
+                  .pipe(
+                    Effect.andThen(pinned ? skills.pin(name) : Effect.void),
+                    Effect.catchTag("InvalidInput", skip(`skill ${name}`)),
+                  );
+              for (const { match, decision } of savedPolicies)
+                yield* policies
+                  .add(match, decision)
+                  .pipe(Effect.catchTag("InvalidInput", skip(`policy ${decision} ${match}`)));
+              for (const { name, contentType, visibility = "private", data } of savedArtifacts) {
                 const body = files[`artifacts/${name}`];
-                if (body) {
+                if (body === undefined) {
+                  skipped.push(`artifact ${name}: the backup lacks its file`);
+                  continue;
+                }
+                yield* Effect.gen(function* () {
                   yield* artifacts.publish(agentDurableObjectName, name, body, contentType);
                   yield* artifacts.setVisibility(name, visibility);
-                  const saved = text(`artifacts-data/${name}.json`);
-                  if (saved) {
-                    const data = yield* Schema.decodeEffect(StringsFile)(saved).pipe(Effect.orDie);
-                    for (const [key, json] of Object.entries(data)) {
-                      yield* artifacts.data.set(name, key, json);
-                    }
-                  }
-                }
+                  for (const [dataKey, json] of Object.entries(data))
+                    yield* artifacts.data.set(name, dataKey, json);
+                }).pipe(Effect.catchTag("ToolError", skip(`artifact ${name}`)));
               }
-            }
-          }),
+              // Inserting has no key to replace by, so a second try leaves out what the first added.
+              const identity = (intent: { created: number; description: string }) =>
+                `${intent.created} ${intent.description}`;
+              const present = new Set((yield* intents.list).map(identity));
+              for (const intent of savedIntents)
+                if (!present.has(identity(intent)))
+                  yield* intents.restore({ ...intent, lastFired: intent.lastFired ?? undefined });
+
+              yield* store.restore(snapshot);
+              return { messages: snapshot.messages.length, skipped };
+            }),
+          ),
       });
     }),
   );

@@ -70,6 +70,7 @@ export const tarEntry = (
 const readField = (header: Uint8Array, field: { offset: number; width: number }) =>
   decoder.decode(header.subarray(field.offset, field.offset + field.width)).replace(/\0.*$/s, "");
 
+/** The files of an archive, each a view into `bytes` rather than a copy. */
 export const unpackTar = (
   bytes: Uint8Array,
 ): Effect.Effect<Record<string, Uint8Array>, ArchiveError> =>
@@ -90,7 +91,7 @@ export const unpackTar = (
       const isRegularFile =
         type === REGULAR_FILE_TYPE_FLAG || type === LEGACY_REGULAR_FILE_TYPE_FLAG;
       if (isRegularFile) {
-        files[name] = bytes.slice(bodyStart, bodyStart + size);
+        files[name] = bytes.subarray(bodyStart, bodyStart + size);
       }
       at = bodyStart + Math.ceil(size / TAR_BLOCK_BYTES) * TAR_BLOCK_BYTES;
     }

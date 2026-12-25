@@ -33,6 +33,8 @@ export class Blobs extends Context.Service<
       options?: PutOptions,
     ): Effect.Effect<void, BlobError | E>;
     get(key: string): Effect.Effect<Blob | undefined, BlobError>;
+    /** How many bytes a blob holds, without reading it; undefined when there is none. */
+    size(key: string): Effect.Effect<number | undefined, BlobError>;
     delete(key: string): Effect.Effect<void, BlobError>;
     list(prefix: string): Effect.Effect<ReadonlyArray<string>, BlobError>;
   }
@@ -107,6 +109,7 @@ export class Blobs extends Context.Service<
                 meta: object.customMetadata ?? {},
               } satisfies Blob;
             }),
+          size: (key) => run("size", async () => (await bucket.head(key))?.size),
           delete: (key) => run("delete", () => bucket.delete(key)),
           list: (prefix) =>
             run("list", async () => {
@@ -153,6 +156,7 @@ export class Blobs extends Context.Service<
           }),
         ),
       get: (key) => Effect.sync(() => store.get(key)),
+      size: (key) => Effect.sync(() => store.get(key)?.body.length),
       delete: (key) => Effect.sync(() => void store.delete(key)),
       list: (prefix) =>
         Effect.sync(() => [...store.keys()].filter((k) => k.startsWith(prefix)).sort()),

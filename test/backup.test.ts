@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
 import { Artifacts } from "../src/artifacts.ts";
-import { Backup } from "../src/backup.ts";
+import { Backup, MAX_RESTORE_BYTES } from "../src/backup.ts";
 import { BlobError } from "../src/errors.ts";
 import { Blobs } from "../src/blobs.ts";
 import { fakeSelf, fakeSettings } from "./fake-host.ts";
@@ -16,9 +16,7 @@ import { tarEnd, tarEntry } from "../src/tar.ts";
 import { chars, int, oneOf, property, text } from "./property.ts";
 import { driverOf } from "./sqlite.ts";
 
-const channel = (blobs: Layer.Layer<Blobs>) => {
-  const db = new DatabaseSync(":memory:");
-  const sql = driverOf(db);
+const channel = (blobs: Layer.Layer<Blobs>, sql = driverOf(new DatabaseSync(":memory:"))) => {
   return Backup.layer.pipe(
     Layer.provideMerge(Artifacts.layer),
     Layer.provideMerge(Skills.layer),
@@ -43,6 +41,19 @@ const storeContents = Effect.gen(function* () {
 });
 
 const archiveBytes = Effect.flatMap(Backup, (backup) => Stream.mkUint8Array(backup.archive));
+
+/** Restores this agent from `tar`, saved as another agent's backup. */
+const restoreTar = (tar: Uint8Array) =>
+  Effect.gen(function* () {
+    const key = "backup/agent:other/2026-01-01T00:00:00.000Z.tar";
+    yield* (yield* Blobs).put(key, tar);
+    return yield* (yield* Backup).restore(key);
+  });
+
+const tarOf = (files: Record<string, string>) =>
+  Effect.forEach(Object.entries(files), ([name, content]) => tarEntry(name, content, 0)).pipe(
+    Effect.map((entries) => new Uint8Array(Buffer.concat([...entries.flat(), tarEnd()]))),
+  );
 
 /** Text a skill or intent accepts: not blank, nothing to trim, within every limit. */
 const words = chars("abc xyz", 0, 30).pipe(Arbitrary.map((inner) => `w${inner}w`));
@@ -172,8 +183,7 @@ property(
 
         const target = yield* Layer.build(channel(blobs));
         yield* Effect.gen(function* () {
-          const backup = yield* Backup;
-          yield* backup.restoreTar(exported.tar);
+          yield* restoreTar(exported.tar);
           expect(yield* storeContents).toEqual(exported.snapshot);
           expect(yield* (yield* State).settings).toEqual(
             Object.fromEntries(contents.settings.map(({ key, value }) => [key, value])),
@@ -213,7 +223,7 @@ property(
               Object.fromEntries(a.data.map(({ key, value }) => [key, JSON.stringify(value)])),
             );
           }
-          expect(Exit.isFailure(yield* Effect.exit(backup.restoreTar(exported.tar)))).toBe(true);
+          expect(Exit.isFailure(yield* Effect.exit(restoreTar(exported.tar)))).toBe(true);
         }).pipe(Effect.provide(target));
       }),
     );
@@ -232,10 +242,7 @@ const backedUp = <A, E, B, F>(
         const source = yield* Layer.build(channel(Blobs.memory));
         const tar = yield* Effect.andThen(fill, archiveBytes).pipe(Effect.provide(source));
         const target = yield* Layer.build(channel(Blobs.memory));
-        yield* Backup.use((backup) => backup.restoreTar(tar)).pipe(
-          Effect.andThen(check),
-          Effect.provide(target),
-        );
+        yield* restoreTar(tar).pipe(Effect.andThen(check), Effect.provide(target));
       }),
     ),
   );
@@ -274,17 +281,11 @@ test("a restored artifact keeps its visibility, on its row and on its public cop
 test("an artifact from an archive that never recorded visibility comes back private", () =>
   Effect.runPromise(
     Effect.gen(function* () {
-      const entries = [
-        ...(yield* tarEntry(
-          "artifacts.json",
-          JSON.stringify([{ name: "old", contentType: "text/plain" }]),
-          0,
-        )),
-        ...(yield* tarEntry("artifacts/old", "x", 0)),
-        tarEnd(),
-      ];
-      const tar = Uint8Array.from(entries.flatMap((part) => [...part]));
-      yield* (yield* Backup).restoreTar(tar);
+      const tar = yield* tarOf({
+        "artifacts.json": JSON.stringify([{ name: "old", contentType: "text/plain" }]),
+        "artifacts/old": "x",
+      });
+      yield* restoreTar(tar);
       expect((yield* (yield* Artifacts).list).map((a) => a.visibility)).toEqual(["private"]);
     }).pipe(Effect.provide(channel(Blobs.memory))),
   ));
@@ -362,8 +363,7 @@ test("a memory larger than a page backs up a page at a time and restores whole",
         const target = yield* Layer.build(channel(blobs));
         yield* Effect.gen(function* () {
           const [key] = yield* (yield* Blobs).list("backup/");
-          const saved = yield* (yield* Blobs).get(key!);
-          yield* (yield* Backup).restoreTar(saved!.body);
+          yield* (yield* Backup).restore(key!);
           const restored = yield* storeContents;
           expect(restored.messages).toEqual(original.messages);
           expect(restored.nodes).toEqual(original.nodes);
@@ -396,4 +396,105 @@ test("a backup that cannot be uploaded waits a day before the next try", () =>
         }).pipe(Effect.provide(ctx));
       }),
     ),
+  ));
+
+const line = (i: number) =>
+  `${JSON.stringify({ i, kind: "user", text: `m${i}`, size: 2, date: "2026-01-01T00:00:00Z" })}\n`;
+const smallAgent = {
+  "main/0.jsonl": line(0) + line(1) + line(2),
+  "settings.json": JSON.stringify({ timezone: "Asia/Jakarta" }),
+  "intents.json": JSON.stringify([
+    {
+      description: "remind",
+      triggers: ["launch"],
+      created: 1,
+      expires: 2,
+      cooldown: 0,
+      maxFires: 1,
+      fireCount: 0,
+      lastFired: null,
+      state: "armed",
+    },
+  ]),
+};
+
+test("a restore that stops halfway through the messages leaves none, and works when run again", () => {
+  const driver = driverOf(new DatabaseSync(":memory:"));
+  let insertsBeforeFailure = 2;
+  const failsOnce: typeof driver = {
+    all: (query, ...params) => driver.all(query, ...params),
+    transaction: (f) =>
+      driver.transaction((tx) =>
+        f({
+          all: (query, ...params) => {
+            if (query.includes("INTO mem_messages") && insertsBeforeFailure-- === 0)
+              throw new BlobError({ operation: "disk", cause: "full" });
+            return tx.all(query, ...params);
+          },
+        }),
+      ),
+  };
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const tar = yield* tarOf(smallAgent);
+      expect(Exit.isFailure(yield* Effect.exit(restoreTar(tar)))).toBe(true);
+      expect((yield* storeContents).messages).toEqual([]);
+
+      expect(yield* restoreTar(tar)).toEqual({ messages: 3, skipped: [] });
+      expect((yield* storeContents).messages.map((m) => m.text)).toEqual(["m0", "m1", "m2"]);
+      expect(yield* (yield* Intents).list).toHaveLength(1);
+    }).pipe(Effect.provide(channel(Blobs.memory, failsOnce))),
+  );
+});
+
+test("a refused restore writes nothing: the agent has messages, or the archive is damaged or too large", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const refused = (tar: Uint8Array) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(restoreTar(tar));
+          expect(yield* (yield* State).settings).toEqual({});
+          expect(yield* (yield* Intents).list).toEqual([]);
+          return error._tag;
+        });
+      expect(yield* refused(yield* tarOf({ ...smallAgent, "skills.json": "{" }))).toBe(
+        "ArchiveError",
+      );
+      expect(yield* refused(yield* tarOf({ ...smallAgent, "main/0.jsonl": line(1) }))).toBe(
+        "ArchiveError",
+      );
+      expect(yield* refused(new Uint8Array(MAX_RESTORE_BYTES + 1))).toBe("InvalidInput");
+      yield* (yield* Store).appendMessage({
+        i: 0,
+        kind: "user",
+        text: "mine",
+        size: 4,
+        date: "2026-01-01T00:00:00Z",
+      });
+      expect(yield* refused(yield* tarOf(smallAgent))).toBe("InvalidInput");
+      expect((yield* storeContents).messages.map((m) => m.text)).toEqual(["mine"]);
+    }).pipe(Effect.provide(channel(Blobs.memory))),
+  ));
+
+test("a restore names what the agent refused and keeps the rest", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const skill = { description: "d", body: "b", pinned: false };
+      const { messages, skipped } = yield* restoreTar(
+        yield* tarOf({
+          ...smallAgent,
+          "skills.json": JSON.stringify([
+            { ...skill, name: "Bad Name" },
+            { ...skill, name: "good" },
+          ]),
+          "artifacts.json": JSON.stringify([{ name: "lost", contentType: "text/plain" }]),
+        }),
+      );
+      expect(messages).toBe(3);
+      expect(skipped).toEqual([
+        expect.stringContaining("skill Bad Name"),
+        expect.stringContaining("artifact lost"),
+      ]);
+      expect((yield* (yield* Skills).list).map((s) => s.name)).toEqual(["good"]);
+    }).pipe(Effect.provide(channel(Blobs.memory))),
   ));

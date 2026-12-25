@@ -11,9 +11,45 @@ const SearchRow = Schema.Struct({
 });
 const decodeSearch = Schema.decodeUnknownEffect(Schema.Array(SearchRow));
 
-export interface SqlDriver {
+interface SqlExecutor {
   all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[] | Promise<T[]>;
 }
+
+export interface SqlDriver extends SqlExecutor {
+  /** Commits what `f` ran on its own executor when `f` resolves, and rolls it back when it rejects. */
+  transaction<A>(f: (sql: SqlExecutor) => Promise<A>): Promise<A>;
+}
+
+const countMessages = async (sql: SqlExecutor) =>
+  (await sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM mem_messages`))[0]?.n ?? 0;
+
+const insertMessage = async (sql: SqlExecutor, m: Message) => {
+  await sql.all(
+    `INSERT INTO mem_messages (i, kind, text, size, date) VALUES (?, ?, ?, ?, ?)`,
+    m.i,
+    m.kind,
+    m.text,
+    m.size,
+    m.date,
+  );
+};
+
+const insertNode = async (sql: SqlExecutor, n: Node) => {
+  await sql.all(
+    `INSERT OR IGNORE INTO mem_nodes (l, i, text, size) VALUES (?, ?, ?, ?)`,
+    n.l,
+    n.i,
+    n.text,
+    n.size,
+  );
+};
+
+const writeViews = async (sql: SqlExecutor, views: PersistedViews) => {
+  await sql.all(
+    `INSERT INTO mem_views (id, json) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`,
+    JSON.stringify(views),
+  );
+};
 
 export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
   Layer.effect(
@@ -84,48 +120,11 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
           ),
         );
 
-      const messageCount = run(
-        "messageCount",
-        async () =>
-          (await sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM mem_messages`))[0]?.n ?? 0,
-      );
-
-      const appendMessage = (m: Message) =>
-        run("appendMessage", async () => {
-          await sql.all(
-            `INSERT INTO mem_messages (i, kind, text, size, date) VALUES (?, ?, ?, ?, ?)`,
-            m.i,
-            m.kind,
-            m.text,
-            m.size,
-            m.date,
-          );
-        });
-
-      const putNode = (n: Node) =>
-        run("putNode", async () => {
-          await sql.all(
-            `INSERT OR IGNORE INTO mem_nodes (l, i, text, size) VALUES (?, ?, ?, ?)`,
-            n.l,
-            n.i,
-            n.text,
-            n.size,
-          );
-        });
-
-      const saveViews = (views: PersistedViews) =>
-        run("saveViews", async () => {
-          await sql.all(
-            `INSERT INTO mem_views (id, json) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`,
-            JSON.stringify(views),
-          );
-        });
-
       return Store.of({
-        messageCount,
-        appendMessage,
-        putNode,
-        saveViews,
+        messageCount: run("messageCount", () => countMessages(sql)),
+        appendMessage: (message) => run("appendMessage", () => insertMessage(sql, message)),
+        putNode: (node) => run("putNode", () => insertNode(sql, node)),
+        saveViews: (views) => run("saveViews", () => writeViews(sql, views)),
         getMessage: (i) =>
           run("getMessage", async () => {
             const row = (
@@ -178,17 +177,21 @@ export const sqliteStore = (sql: SqlDriver): Layer.Layer<Store, StoreError> =>
             ),
           ),
         restore: (snapshot) =>
-          Effect.gen(function* () {
-            if ((yield* messageCount) > 0) {
-              return yield* new StoreError({
-                operation: "restore",
-                cause: "the store is not empty",
-              });
-            }
-            yield* Effect.forEach(snapshot.messages, appendMessage, { discard: true });
-            yield* Effect.forEach(snapshot.nodes, putNode, { discard: true });
-            if (snapshot.views) yield* saveViews(snapshot.views);
-          }),
+          run("restore", () =>
+            sql.transaction(async (tx) => {
+              if ((await countMessages(tx)) > 0) return false;
+              for (const message of snapshot.messages) await insertMessage(tx, message);
+              for (const node of snapshot.nodes) await insertNode(tx, node);
+              if (snapshot.views) await writeViews(tx, snapshot.views);
+              return true;
+            }),
+          ).pipe(
+            Effect.filterOrFail(
+              (restored) => restored,
+              () => new StoreError({ operation: "restore", cause: "the store is not empty" }),
+            ),
+            Effect.asVoid,
+          ),
       });
     }),
   );

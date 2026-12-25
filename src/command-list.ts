@@ -18,6 +18,7 @@ export const COMMANDS = [
   { command: "automations", description: "List, pause, resume, test or cancel automations" },
   { command: "runs", description: "Show the last runs of automations" },
   { command: "export", description: "Export this agent as a file" },
+  { command: "restore", description: "List the backups, or fill an empty agent from one" },
   { command: "help", description: "List the commands" },
 ] as const;
 

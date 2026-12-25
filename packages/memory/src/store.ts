@@ -25,6 +25,7 @@ export class Store extends Context.Service<
       after: { readonly l: number; readonly i: number } | undefined,
       limit: number,
     ): Effect.Effect<ReadonlyArray<Node>, StoreError>;
+    /** Fills an empty store, whole or not at all. Refuses one that has messages. */
     restore(snapshot: Snapshot): Effect.Effect<void, StoreError>;
   }
 >()("@mizook/memory/Store") {
