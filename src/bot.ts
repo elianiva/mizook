@@ -11,9 +11,10 @@ import {
   type Thread,
 } from "chat";
 import { clipToolOutput } from "@mizook/memory";
-import { Cause, Context, Duration, Effect, Layer, Redacted, Schedule } from "effect";
+import { Cause, Context, Duration, Effect, Layer, Option, Redacted, Schedule } from "effect";
 import { Agent, type AgentError } from "./agent.ts";
 import { applyAgentAction } from "./agent-manage.ts";
+import { Amp, decodeAmpRequest } from "./amp.ts";
 import { chunk } from "./chunk.ts";
 import { CheckIns } from "./check-ins.ts";
 import { Settings } from "./config.ts";
@@ -94,6 +95,7 @@ export class Bot extends Context.Service<
       const approvals = yield* Approvals;
       const policies = yield* Policies;
       const executor = yield* Executor;
+      const amp = yield* Amp;
       const media = yield* Media;
       const blobs = yield* Blobs;
       const usage = yield* Usage;
@@ -531,7 +533,7 @@ export class Bot extends Context.Service<
         });
 
       const nextWake = Effect.flatMap(agent.pending, (pending) =>
-        pending.length > 0 ? Effect.sync(() => Date.now() + RECOVER_AFTER_MS) : checkIns.nextAt,
+        pending.length > 0 ? Effect.sync(() => Date.now() + RECOVER_AFTER_MS) : checkIns.nextWake,
       );
 
       const failCheckIn = (cause: Cause.Cause<unknown>) =>
@@ -564,6 +566,15 @@ export class Bot extends Context.Service<
         }).pipe(Effect.scoped, Effect.catchCause(failCheckIn));
       });
 
+      const runApproved = (action: string) =>
+        Option.match(decodeAmpRequest(action), {
+          onNone: () => applyAgentAction(agents, action),
+          onSome: (request) =>
+            amp
+              .run(request)
+              .pipe(Effect.catch((error) => Effect.succeed(`It failed: ${error.message}`))),
+        });
+
       const approve = (id: number, approved: boolean, always = false) =>
         Effect.gen(function* () {
           const taken = yield* approvals.take(id);
@@ -577,11 +588,9 @@ export class Bot extends Context.Service<
                 ),
               );
           const resume = Effect.gen(function* () {
-            const isOurOwnAgentChange = taken.action !== "";
-            if (isOurOwnAgentChange) {
-              const result = approved
-                ? yield* applyAgentAction(agents, taken.action)
-                : "Nothing was changed.";
+            const weRunItOurselves = taken.action !== "";
+            if (weRunItOurselves) {
+              const result = approved ? yield* runApproved(taken.action) : "Nothing was changed.";
               yield* startTurn(
                 approved
                   ? `[approval] The user approved. ${result}`

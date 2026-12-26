@@ -16,7 +16,14 @@ import { Skills } from "../src/skills.ts";
 import { Sql } from "../src/sql.ts";
 import { State } from "../src/state.ts";
 import { Usage } from "../src/usage.ts";
-import { agentInfo, fakeAgents, fakeProfileStore, fakeSelf, fakeSettings } from "./fake-host.ts";
+import {
+  agentInfo,
+  fakeAgents,
+  fakeProfileStore,
+  fakeSelf,
+  fakeSettings,
+  noNews,
+} from "./fake-host.ts";
 import { property, text } from "./property.ts";
 import { driverOf } from "./sqlite.ts";
 
@@ -130,7 +137,7 @@ test("/restore lists backups by agent and day, and restores the newest one of th
   const stores = Layer.mergeAll(
     State.layer,
     CheckIns.layer.pipe(
-      Layer.provideMerge(FollowUps.layer),
+      Layer.provideMerge(Layer.merge(FollowUps.layer, noNews)),
       Layer.provide(State.layer),
       Layer.provide(fakeSettings),
     ),

@@ -17,6 +17,10 @@ const CHECK_IN_TOOLS = [
   "web",
   "executor",
   "followups",
+  "github",
+  "amp.threads",
+  "amp.read",
+  "amp.projects",
   "agents.ask",
   "automations.list",
 ];

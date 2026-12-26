@@ -2,6 +2,7 @@ import { Effect, Layer } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { Agent } from "../src/agent.ts";
+import { Amp } from "../src/amp.ts";
 import { Approvals } from "../src/approvals.ts";
 import { Blobs } from "../src/blobs.ts";
 import { Bot } from "../src/bot.ts";
@@ -20,7 +21,7 @@ import { routeOf } from "../src/route.ts";
 import { Sql } from "../src/sql.ts";
 import { State } from "../src/state.ts";
 import { Usage } from "../src/usage.ts";
-import { agentInfo, fakeAgents, fakeSettings } from "./fake-host.ts";
+import { agentInfo, fakeAgents, fakeSettings, noNews } from "./fake-host.ts";
 import { driverOf } from "./sqlite.ts";
 
 const PLACE = "telegram:7";
@@ -59,7 +60,7 @@ test("the buttons of an approval card fit Telegram's 64 bytes and name their age
   const stores = Layer.mergeAll(
     Approvals.layer,
     CheckIns.layer.pipe(
-      Layer.provideMerge(FollowUps.layer),
+      Layer.provideMerge(Layer.merge(FollowUps.layer, noNews)),
       Layer.provide(State.layer),
       Layer.provide(fakeSettings),
     ),
@@ -73,6 +74,7 @@ test("the buttons of an approval card fit Telegram's 64 bytes and name their age
     fakeSettings,
     Layer.succeed(Self, agentInfo({ id: AGENT_ID, slug: "mizook", name: "Mizook" })),
     Layer.succeed(Agents, fakeAgents()),
+    Layer.succeed(Amp, {} as never),
     Layer.succeed(Agent, {
       begin: () => Effect.succeed("started"),
       finish: () => Effect.succeed(""),

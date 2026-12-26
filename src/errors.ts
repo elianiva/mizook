@@ -78,6 +78,15 @@ export class ExecutorError extends Data.TaggedError("ExecutorError")<{
   }
 }
 
+export class ApiError extends Data.TaggedError("ApiError")<{
+  readonly service: string;
+  readonly reason: string;
+}> {
+  override get message() {
+    return `${this.service}: ${this.reason}`;
+  }
+}
+
 export class MediaError extends Data.TaggedError("MediaError")<{
   readonly operation: string;
   readonly cause: unknown;

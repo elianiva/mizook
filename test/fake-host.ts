@@ -1,6 +1,7 @@
 import { ConfigProvider, Effect, Layer } from "effect";
 import { Settings } from "../src/config.ts";
 import { type AgentInfo, Agents, EMPTY_PROFILE, ProfileStore, Self } from "../src/host.ts";
+import { News } from "../src/news.ts";
 
 export const agentInfo = (
   own: Pick<AgentInfo, "id" | "slug" | "name"> & Partial<AgentInfo>,
@@ -33,6 +34,18 @@ export const fakeSettings = Settings.layer.pipe(
     ),
   ),
 );
+
+/** News for an agent with no account to watch. */
+export const noNews = Layer.succeed(News, {
+  watching: [],
+  start: Effect.void,
+  stop: Effect.void,
+  lookedAt: Effect.succeed(0),
+  look: Effect.void,
+  problems: Effect.succeed(""),
+  untold: Effect.succeed([]),
+  tell: () => Effect.void,
+});
 
 export const fakeAgents = (overrides: Partial<Agents["Service"]> = {}) =>
   Agents.of({

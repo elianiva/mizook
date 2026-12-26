@@ -21,7 +21,7 @@ import { Sql } from "../src/sql.ts";
 import { State } from "../src/state.ts";
 import { toolPaths } from "../src/tools.ts";
 import { Usage } from "../src/usage.ts";
-import { fakeProfileStore, fakeSettings } from "./fake-host.ts";
+import { fakeProfileStore, fakeSettings, noNews } from "./fake-host.ts";
 import { driverOf } from "./sqlite.ts";
 
 /** What the model reads when one message starts a turn, and what the turn logged. */
@@ -57,7 +57,7 @@ const startTurn = async (
     Usage.layer,
     WebThreads.layer,
     CheckIns.layer.pipe(
-      Layer.provideMerge(FollowUps.layer),
+      Layer.provideMerge(Layer.merge(FollowUps.layer, noNews)),
       Layer.provide(State.layer),
       Layer.provide(fakeSettings),
     ),
@@ -163,7 +163,7 @@ test("memory keeps why a message did not reach the user, and no echo of one that
     Usage.layer,
     WebThreads.layer,
     CheckIns.layer.pipe(
-      Layer.provideMerge(FollowUps.layer),
+      Layer.provideMerge(Layer.merge(FollowUps.layer, noNews)),
       Layer.provide(State.layer),
       Layer.provide(fakeSettings),
     ),

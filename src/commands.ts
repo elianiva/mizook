@@ -15,6 +15,7 @@ import {
   Self,
 } from "./host.ts";
 import { describeIntent, Intents } from "./intents.ts";
+import { News } from "./news.ts";
 import { describePolicy, Policies } from "./policies.ts";
 import { describeAutomation } from "./runner.ts";
 import { describeSkill, Skills, skillText } from "./skills.ts";
@@ -38,6 +39,7 @@ export class Commands extends Context.Service<
       const intents = yield* Intents;
       const checkIns = yield* CheckIns;
       const followUps = yield* FollowUps;
+      const news = yield* News;
       const policies = yield* Policies;
       const skills = yield* Skills;
       const usage = yield* Usage;
@@ -184,10 +186,21 @@ export class Commands extends Context.Service<
                 const next = yield* checkIns.nextAt;
                 const open = yield* followUps.open;
                 const recent = yield* checkIns.recent;
+                const untold = yield* news.untold;
+                const problems = yield* news.problems;
+                const looked = yield* news.lookedAt;
                 return [
                   where === undefined
                     ? `${self.slug} only answers. Let it write first with /proactive here.`
                     : `${self.slug} may write first in ${yield* agents.placeLabel(where)}. ${next === undefined ? "No check-in planned." : `Next check-in: ${date(Math.max(next, Date.now()))}.`}`,
+                  ...(where === undefined || news.watching.length === 0
+                    ? []
+                    : [
+                        `Watching ${news.watching.join(" and ")}. ${looked === 0 ? "No look yet." : `Last look: ${date(looked)}.`}`,
+                      ]),
+                  ...(problems === "" ? [] : [problems]),
+                  ...(untold.length === 0 ? [] : ["News:"]),
+                  ...untold.map((item) => item.text),
                   ...(open.length === 0 ? [] : ["Follow-ups:"]),
                   ...open.map((followUp) => describeFollowUp(followUp, settings.timezone)),
                   ...(recent.length === 0 ? [] : ["Last check-ins:"]),

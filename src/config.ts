@@ -21,6 +21,8 @@ const AppConfig = Config.all({
   searchProviders: Config.withDefault(Config.String("SEARCH_PROVIDERS"), "parallel,exa"),
   parallelKey: Config.withDefault(Config.Redacted("PARALLEL_API_KEY"), Redacted.make("")),
   exaKey: Config.withDefault(Config.Redacted("EXA_API_KEY"), Redacted.make("")),
+  githubToken: Config.withDefault(Config.Redacted("GH_NOTIFICATIONS_TOKEN"), Redacted.make("")),
+  ampToken: Config.withDefault(Config.Redacted("AMP_TOKEN"), Redacted.make("")),
 });
 
 export class Settings extends Context.Service<
@@ -42,6 +44,8 @@ export class Settings extends Context.Service<
     readonly executorToken: Redacted.Redacted<string>;
     readonly searchProviders: ReadonlyArray<string>;
     readonly searchKeys: Readonly<Record<string, Redacted.Redacted<string>>>;
+    readonly githubToken: Redacted.Redacted<string>;
+    readonly ampToken: Redacted.Redacted<string>;
   }
 >()("mizook/Settings") {
   static readonly layer = Layer.effect(

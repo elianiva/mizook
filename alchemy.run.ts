@@ -95,6 +95,8 @@ export default Alchemy.Stack(
         EXECUTOR_URL: emptyMeansDefault("EXECUTOR_URL"),
         EXECUTOR_TOKEN: optionalSecret("EXECUTOR_TOKEN"),
         EXA_API_KEY: optionalSecret("EXA_API_KEY"),
+        GH_NOTIFICATIONS_TOKEN: optionalSecret("GH_NOTIFICATIONS_TOKEN"),
+        AMP_TOKEN: optionalSecret("AMP_TOKEN"),
       },
     });
 

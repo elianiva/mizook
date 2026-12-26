@@ -7,11 +7,15 @@ import { CheckIns, nextCheckIn } from "../src/check-ins.ts";
 import { Commands } from "../src/commands.ts";
 import type { Env } from "../src/env.ts";
 import { FollowUps } from "../src/follow-ups.ts";
+import { Github } from "../src/github.ts";
 import { Policies } from "../src/policies.ts";
 import { makeRuntime } from "../src/runtime.ts";
+import { Sql } from "../src/sql.ts";
 import { agentInfo, fakeAgents, fakeProfileStore } from "./fake-host.ts";
 
 const HOUR = 3_600_000;
+const AMP_THREAD = "T-01a2b350-3369-706a-8feb-47395d34f112";
+const WATCHING = { GH_NOTIFICATIONS_TOKEN: "gh", AMP_TOKEN: "amp" };
 const jakarta = (text: string) => Date.parse(`${text}+07:00`);
 
 /** A Durable Object's storage over one SQLite database. */
@@ -66,11 +70,18 @@ const streamed = (reply: Reply) => {
 };
 
 /** One agent as its Durable Object runs it, with Telegram, Executor and the model stubbed. */
-const startAgent = async (at: string) => {
+const startAgent = async (at: string, tokens: Partial<Env> = {}) => {
   vi.useFakeTimers({ toFake: ["Date"], now: jakarta(at) });
   const posted: Array<{ chat: string; text: string }> = [];
   const executorCalls: Array<{ name: string; arguments: Record<string, unknown> }> = [];
-  const world = { model: (() => ({ text: "" })) as Model, telegramDown: false };
+  const world = {
+    model: (() => ({ text: "" })) as Model,
+    telegramDown: false,
+    github: [] as ReadonlyArray<object>,
+    githubStatus: 200,
+    ampThreads: [] as ReadonlyArray<object>,
+  };
+  const asked: Array<{ method: string; url: string; token: string | null; body: unknown }> = [];
   const steps = new Map<string, number>();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -102,6 +113,25 @@ const startAgent = async (at: string) => {
       const text = JSON.stringify({ executionId: "e1" });
       return Response.json({ jsonrpc: "2.0", result: { content: [{ type: "text", text }] } });
     }
+    if (/^https:\/\/(api\.github|ampcode)\.com\//.test(request.url)) {
+      asked.push({
+        method: request.method,
+        url: request.url,
+        token: request.headers.get("authorization"),
+        body: request.method === "POST" ? await request.json() : undefined,
+      });
+      const { pathname } = new URL(request.url);
+      if (pathname === "/notifications")
+        return Response.json(world.githubStatus === 200 ? world.github : { message: "Bad token" }, {
+          status: world.githubStatus,
+        });
+      if (pathname === "/api/v2/user/threads") return Response.json({ threads: world.ampThreads });
+      if (pathname === "/api/v2/threads")
+        return Response.json({
+          thread: { id: AMP_THREAD, url: `https://ampcode.com/threads/${AMP_THREAD}` },
+        });
+      return new Response("not found", { status: 404 });
+    }
     const { messages } = (await request.json()) as {
       messages: ReadonlyArray<{ role: string; content: unknown }>;
     };
@@ -128,6 +158,7 @@ const startAgent = async (at: string) => {
         EXECUTOR_URL: "https://executor.test/mcp",
         EXECUTOR_TOKEN: "t",
         Files: {},
+        ...tokens,
       } as unknown as Env,
       {
         self: agentInfo({ id: "a1", slug: "mizook", name: "Mizook" }),
@@ -149,6 +180,7 @@ const startAgent = async (at: string) => {
     posted,
     executorCalls,
     world,
+    asked,
     agent,
     boot,
     /** A message the user sends from Telegram, answered to the end. */
@@ -184,6 +216,22 @@ const startAgent = async (at: string) => {
     command: (text: string) =>
       agent.runtime.runPromise(Commands.use((commands) => commands.run("telegram:7", text))),
     checkIn: () => agent.runtime.runPromise(Bot.use((bot) => bot.checkIn)),
+    nextWake: () => agent.runtime.runPromise(CheckIns.use((checkIns) => checkIns.nextWake)),
+    pendingApproval: () =>
+      agent.runtime.runPromise(
+        Sql.use((sql) =>
+          sql.exec<{ id: number; summary: string }>(
+            "test",
+            `SELECT id, summary FROM app_approvals`,
+          ),
+        ),
+      ),
+    answer: async (id: number, approved: boolean, always = false) => {
+      const pending = await agent.runtime.runPromise(
+        Bot.use((bot) => bot.approve(id, approved, always)),
+      );
+      await agent.runtime.runPromise(pending!.resume);
+    },
     nextAt: () => agent.runtime.runPromise(CheckIns.use((checkIns) => checkIns.nextAt)),
     last: () =>
       agent.runtime.runPromise(CheckIns.use((c) => Effect.map(c.recent, (rows) => rows[0]))),
@@ -368,6 +416,8 @@ test("the next check-in waits for a reason, the day, the user's quiet, and longe
     Effect.runPromise(
       nextCheckIn({
         followUpAt: undefined,
+        urgentNewsAt: undefined,
+        newsAt: undefined,
         heardAt: 0,
         startedAt: 0,
         spokeAt: 0,
@@ -396,4 +446,176 @@ test("the next check-in waits for a reason, the day, the user's quiet, and longe
   expect(await afterSilence(2)).toBe(nine + 24 * HOUR);
   expect(await afterSilence(3)).toBe(nine + 48 * HOUR);
   expect(await afterSilence(9)).toBe(nine + 7 * 24 * HOUR);
+
+  expect(await next({ urgentNewsAt: noon })).toBe(noon);
+  expect(await next({ newsAt: noon })).toBe(jakarta("2026-12-27T09:00:00"));
+  expect(await next({ newsAt: jakarta("2026-12-26T03:00:00"), startedAt: 1 })).toBe(nine);
+  const urgentAfterSilence = (unanswered: number) =>
+    next({ urgentNewsAt: nine, followUpAt: nine, startedAt: nine, spokeAt: nine, unanswered });
+  expect(await urgentAfterSilence(0)).toBe(nine + HOUR);
+  expect(await urgentAfterSilence(2)).toBe(nine + 4 * HOUR);
+  expect(await urgentAfterSilence(9)).toBe(nine + 6 * HOUR);
+});
+
+const notification = (id: string, reason: string, title: string, at: string) => ({
+  id,
+  reason,
+  updated_at: new Date(jakarta(at)).toISOString(),
+  subject: { title, type: "PullRequest", url: "https://api.github.com/repos/o/r/pulls/12" },
+  repository: { full_name: "o/r" },
+});
+
+test("news that waits on the user wakes the agent within a look, is told once, and comes back only when it changes", async () => {
+  const t = await startAgent("2026-12-26T10:00:00", WATCHING);
+  await t.command("/proactive here");
+  const prompts: string[] = [];
+  t.world.model = (request, step) => {
+    if (step > 0) return { text: "A review waits." };
+    prompts.push(request);
+    return send("sam wants your review on o/r#12");
+  };
+  goTo("2026-12-26T11:00:00");
+  await t.checkIn();
+  expect(prompts).toEqual([]);
+  expect(await t.nextWake()).toBe(jakarta("2026-12-26T11:10:00"));
+
+  t.world.github = [notification("1", "review_requested", "Fix login", "2026-12-26T11:05:00")];
+  goTo("2026-12-26T11:10:00");
+  await t.checkIn();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain("Fix login");
+  expect(prompts[0]).toContain("/repos/o/r/pulls/12");
+  expect(t.posted.map((p) => p.text)).toEqual(["sam wants your review on o/r#12"]);
+
+  goTo("2026-12-26T18:00:00");
+  await t.checkIn();
+  expect(prompts).toHaveLength(1);
+
+  t.world.github = [notification("1", "review_requested", "Fix login", "2026-12-26T18:05:00")];
+  goTo("2026-12-26T18:10:00");
+  await t.checkIn();
+  expect(prompts).toHaveLength(2);
+  expect(
+    t.asked.filter((a) => a.url.includes("github")).every((a) => a.token === "Bearer gh"),
+  ).toBe(true);
+}, 20_000);
+
+test("news the user reads before the agent may speak is dropped without a model call", async () => {
+  const t = await startAgent("2026-12-26T10:00:00", WATCHING);
+  await t.command("/proactive here");
+  let calls = 0;
+  t.world.model = () => {
+    calls++;
+    return { text: "" };
+  };
+  t.world.github = [notification("1", "mention", "Fix login", "2026-12-26T10:05:00")];
+  goTo("2026-12-26T10:10:00");
+  await t.checkIn();
+  expect(await t.nextAt()).toBe(jakarta("2026-12-26T10:30:00"));
+
+  t.world.github = [];
+  goTo("2026-12-26T10:30:00");
+  await t.checkIn();
+  expect(calls).toBe(0);
+  expect(await t.nextAt()).toBe(jakarta("2026-12-27T09:00:00"));
+});
+
+test("only an unread Amp thread whose agent stopped after check-ins began counts as news", async () => {
+  const t = await startAgent("2026-12-26T10:00:00", WATCHING);
+  await t.command("/proactive here");
+  let read = "";
+  t.world.model = (request) => {
+    read = request;
+    return { text: "" };
+  };
+  const thread = (title: string, state: string, at: string, unread = true) => ({
+    id: AMP_THREAD.replace(/.{12}$/, title.padStart(12, "0")),
+    title: `thread ${title}`,
+    creatorUserID: "u",
+    unread,
+    agentState: { state, updatedAt: new Date(jakarta(at)).toISOString() },
+    stats: { messageCount: 4, userMessageCount: 1 },
+  });
+  t.world.ampThreads = [
+    thread("a1", "idle", "2026-12-26T11:00:00"),
+    thread("b2", "working", "2026-12-26T11:00:00"),
+    thread("c3", "idle", "2026-12-26T11:00:00", false),
+    thread("d4", "idle", "2026-12-26T09:00:00"),
+    thread("e5", "awaiting_approval", "2026-12-26T11:00:00"),
+  ];
+  goTo("2026-12-26T11:10:00");
+  await t.checkIn();
+  expect(["a1", "b2", "c3", "d4", "e5"].filter((id) => read.includes(`thread ${id}`))).toEqual([
+    "a1",
+    "e5",
+  ]);
+});
+
+test("a token GitHub refuses shows in /proactive and leaves Amp's news working", async () => {
+  const t = await startAgent("2026-12-26T10:00:00", WATCHING);
+  await t.command("/proactive here");
+  t.world.githubStatus = 401;
+  goTo("2026-12-26T11:00:00");
+  await t.checkIn();
+  const shown = await t.command("/proactive");
+  expect(shown).toContain("Watching GitHub and Amp.");
+  expect(shown).toContain("GitHub: 401");
+  expect(shown).not.toContain("Amp: ");
+});
+
+test("an Amp thread starts only after the user approves, and a check-in cannot start one", async () => {
+  const t = await startAgent("2026-12-26T10:00:00", WATCHING);
+  await t.command("/proactive here");
+  const start = `return await tools.amp.start({ prompt: "Fix the failed run", project: "eli/mizook" })`;
+  const started = () => t.asked.filter((a) => a.method === "POST");
+  t.world.model = (_, step) => (step === 0 ? execute(start) : { text: "" });
+  await t.say("let amp fix it");
+  expect(started()).toEqual([]);
+  const [pending] = await t.pendingApproval();
+  expect(pending!.summary).toContain("eli/mizook");
+  expect(pending!.summary).toContain("Fix the failed run");
+
+  let told = "";
+  t.world.model = (request) => {
+    told = request;
+    return { text: "" };
+  };
+  await t.answer(pending!.id, true, true);
+  expect(started()).toMatchObject([
+    {
+      url: "https://ampcode.com/api/v2/threads",
+      token: "Bearer amp",
+      body: { message: "Fix the failed run", project: "eli/mizook" },
+    },
+  ]);
+  expect(told).toContain(`Started https://ampcode.com/threads/${AMP_THREAD}`);
+
+  goTo("2026-12-27T09:00:00");
+  let result = "";
+  t.world.model = (request, step) => {
+    result = request;
+    return step === 0 ? execute(start) : { text: "" };
+  };
+  await t.checkIn();
+  expect(result).toContain("Error");
+  expect(started()).toHaveLength(1);
+
+  t.world.model = (_, step) => (step === 0 ? execute(start) : { text: "" });
+  await t.say("again");
+  expect(started()).toHaveLength(2);
+}, 20_000);
+
+test("a GitHub path cannot send the token to another host", async () => {
+  const t = await startAgent("2026-12-26T10:00:00", WATCHING);
+  const answers: string[] = [];
+  for (const path of ["//evil.test/x", "https://evil.test/x", "/\\evil.test/x", "user"])
+    answers.push(
+      await t.agent.runtime.runPromise(
+        Github.use((github) => github.read(path)).pipe(
+          Effect.catch((e) => Effect.succeed(e.message)),
+        ),
+      ),
+    );
+  expect(answers).toEqual(Array(4).fill(expect.stringContaining("give a path on")));
+  expect(t.asked).toEqual([]);
 });

@@ -48,6 +48,11 @@ prospective memory, not a timer: an automation handles clock time.
 **Follow-up** — something the agent chose to come back to, with the earliest time to raise it and a
 day it lapses. It waits for a good moment, where an automation fires at its time.
 
+**News** — an unread GitHub notification, or an unread Amp thread whose agent stopped. While check-ins
+are on, code looks for it every ten minutes without a model. Urgent news may wait on the user and
+can start a check-in the same hour; other news waits for the morning. The next check-in deals with it once,
+and news the user reads at its source goes away.
+
 **Check-in** — a turn the agent starts on its own, in the one place `/proactive here` named. It can
 read but not act, sends at most one message, and usually sends none. It runs under
 `check-in:<place>`, apart from the user's turn there. The chat log keeps only what it told the user.

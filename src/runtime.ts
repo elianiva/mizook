@@ -4,6 +4,7 @@ import { sqliteStore, type SqlDriver } from "@mizook/memory/sqlite";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { Agent } from "./agent.ts";
+import { Amp } from "./amp.ts";
 import { Bot } from "./bot.ts";
 import { Browser } from "./browser.ts";
 import { Settings, settingsFrom } from "./config.ts";
@@ -11,6 +12,7 @@ import { Durable } from "./durable.ts";
 import type { Env } from "./env.ts";
 import { FollowUps } from "./follow-ups.ts";
 import { formatDate } from "./format.ts";
+import { Github } from "./github.ts";
 import { Models } from "./models.ts";
 import {
   Agents,
@@ -21,6 +23,7 @@ import {
   type AgentInfo,
 } from "./host.ts";
 import { Media } from "./media.ts";
+import { News } from "./news.ts";
 import { Intents } from "./intents.ts";
 import { Policies } from "./policies.ts";
 import { Usage } from "./usage.ts";
@@ -131,7 +134,6 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
     Layer.provideMerge(Executor.layer),
     Layer.provideMerge(Approvals.layer),
     Layer.provideMerge(Backup.layer),
-    Layer.provideMerge(hostLayer),
     Layer.provideMerge(
       Layer.mergeAll(
         WebChatClient.layer(env),
@@ -147,14 +149,17 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
       ),
     ),
     Layer.provideMerge(Web.layer),
-    Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(
       Layer.mergeAll(
         Intents.layer,
         Policies.layer,
-        CheckIns.layer.pipe(Layer.provideMerge(FollowUps.layer)),
+        CheckIns.layer.pipe(Layer.provideMerge(Layer.merge(FollowUps.layer, News.layer))),
       ),
     ),
+    Layer.provideMerge(
+      Layer.merge(Github.layer, Amp.layer).pipe(Layer.provideMerge(FetchHttpClient.layer)),
+    ),
+    Layer.provideMerge(hostLayer),
     Layer.provideMerge(Skills.layer),
     Layer.provideMerge(State.layer),
     Layer.provideMerge(sqliteStore(sql)),

@@ -32,4 +32,6 @@ export interface Env {
   ASSETS?: Fetcher;
   PARALLEL_API_KEY?: string;
   EXA_API_KEY?: string;
+  GH_NOTIFICATIONS_TOKEN?: string;
+  AMP_TOKEN?: string;
 }

@@ -40,6 +40,9 @@ Telegram ─webhook─▶ Worker (src/worker.ts)            checks the secret, a
 - **Skills:** reusable procedures the agent saves after a repeatable task and reads by name. An agent's own skills are its alone; global skills live in the Hub and every agent sees them. An agent's own skill wins over a global one of the same name. An automation can name a skill to read when it fires; a pinned skill cannot be deleted while an automation needs it.
 - **Standing intents:** "when I mention the launch, remind me about rollback" waits for trigger words in a later message. Matching is a token scan, not a model call; `/intents` lists them.
 - **Check-ins:** after `/proactive here`, the agent may write first in that chat. It keeps follow-ups while you talk ("visa interview Monday, ask how it went") and wakes when one comes due, or the morning after you last wrote. It speaks only between 9:00 and 21:00, after 30 quiet minutes, and at most once in 6 hours; that gap doubles each time you do not write back, up to a week. A check-in reads and never acts: an app action that needs approval gets declined, and the agent offers it to you instead. `/proactive` lists the follow-ups, the next check-in, and why the last ones wrote or stayed quiet. `/proactive drop <id>` forgets a follow-up and `/proactive off` stops it all.
+- **GitHub and Amp news:** while check-ins are on, code looks at your unread GitHub notifications and Amp threads every ten minutes between 9:00 and 21:00, with no model call. A review request, a mention, an assignment, a failed run, activity on your own pull request or issue, or an Amp thread that stopped can start a check-in the same hour. For these, the gap between messages starts at 1 hour and stops growing at 6. Other news waits for the next morning. The agent reads the pull request, the failed job's log or the thread before it writes, and news you have already read goes away unsaid. `/proactive` shows what it watches, what it has not told you, and any token an account refused.
+- **GitHub:** `tools.github.inbox` and `tools.github.read` (any GET path of the REST API). They change nothing.
+- **Amp:** `tools.amp.threads`, `read` and `projects` look at your [Amp](https://ampcode.com) threads. `tools.amp.start` hands a coding task to a new thread, and `tools.amp.send` answers one. Both spend your credits, so they show Approve, Always allow and Deny buttons first; `/policies allow amp.start` skips the question.
 - **Automations:** a trigger and an action, kept in one `Automations` Durable Object for every agent. Triggers are `once`, `cron`, `watch` (polls a URL, fires only when it changes) and `webhook` (a secret `/hook/<id>/<token>` link other services POST to). Actions are a turn of any agent in any place, a fixed message posted with no model call, or a call to an outside https URL with the trigger's payload in its body. `/automations` lists them and pauses, resumes, tests or cancels one by number; `/runs` shows the last ten and why one failed. Each agent is capped at 20 automation turns an hour.
 - **Artifacts:** pages and files at `https://mzk.elianiva.com/a/<token>/<name>`, sandboxed. Versions are kept in R2.
 - **Web:** `tools.web.search` (Parallel, then Exa; set `SEARCH_PROVIDERS`) and `tools.web.fetch`. For pages that need JavaScript, `tools.web.render` renders them with Cloudflare Browser Rendering and returns markdown plus a screenshot link.
@@ -56,20 +59,24 @@ vp install
 cp .env.example .env     # then fill it in
 ```
 
-| Variable                          | Required | What                                                                              |
-| --------------------------------- | -------- | --------------------------------------------------------------------------------- |
-| `BOT_TOKEN`                       | yes      | Telegram bot token from @BotFather                                                |
-| `MIZOOK_WEBHOOK_SECRET`           | yes      | Any random string; Telegram sends it back with every update                       |
-| `OPENCODE_API_KEY`                | yes      | [OpenCode Go](https://opencode.ai/go) API key                                     |
-| `PARALLEL_API_KEY`, `EXA_API_KEY` | no       | Web search keys, tried in `SEARCH_PROVIDERS` order (default `parallel,exa`)       |
-| `EXECUTOR_URL`, `EXECUTOR_TOKEN`  | no       | Executor MCP endpoint (`https://mcp.executor.sh/mcp`) and a personal access token |
-| `BUDGET_DAILY`                    | no       | Dollars an agent may spend in 24 hours; 0 or unset is no limit                    |
-| `TELEGRAM_ALLOWED_USER_IDS`       | yes      | Comma-separated Telegram user ids. Nobody else gets an answer                     |
-| `MODEL`                           | no       | The agent's OpenCode Go model (default `deepseek-v4.1-flash`)                     |
-| `SUMMARY_MODEL`                   | no       | The cheap model that writes the memory (default `deepseek-v4.1-flash`)            |
-| `AGENT_NAME`                      | no       | The default agent's name, set when the Hub creates it (default `Mizook`)          |
-| `INSTRUCTIONS`                    | no       | Who you are and how you want work done: goes last in the system prompt            |
-| `TIMEZONE`                        | no       | IANA zone for the dates the agent sees (default `Asia/Jakarta`)                   |
+| Variable                          | Required | What                                                                                                                                       |
+| --------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `BOT_TOKEN`                       | yes      | Telegram bot token from @BotFather                                                                                                         |
+| `MIZOOK_WEBHOOK_SECRET`           | yes      | Any random string; Telegram sends it back with every update                                                                                |
+| `OPENCODE_API_KEY`                | yes      | [OpenCode Go](https://opencode.ai/go) API key                                                                                              |
+| `PARALLEL_API_KEY`, `EXA_API_KEY` | no       | Web search keys, tried in `SEARCH_PROVIDERS` order (default `parallel,exa`)                                                                |
+| `EXECUTOR_URL`, `EXECUTOR_TOKEN`  | no       | Executor MCP endpoint (`https://mcp.executor.sh/mcp`) and a personal access token                                                          |
+| `GH_NOTIFICATIONS_TOKEN`          | no       | A classic GitHub token with `notifications`, plus `repo` for private repositories                                                          |
+| `AMP_TOKEN`                       | no       | An Amp access token with `amp.api:threads.meta:read`, `amp.api:threads.contents:read`, `amp.api:threads:write` and `amp.api:projects:read` |
+| `BUDGET_DAILY`                    | no       | Dollars an agent may spend in 24 hours; 0 or unset is no limit                                                                             |
+| `TELEGRAM_ALLOWED_USER_IDS`       | yes      | Comma-separated Telegram user ids. Nobody else gets an answer                                                                              |
+| `MODEL`                           | no       | The agent's OpenCode Go model (default `deepseek-v4.1-flash`)                                                                              |
+| `SUMMARY_MODEL`                   | no       | The cheap model that writes the memory (default `deepseek-v4.1-flash`)                                                                     |
+| `AGENT_NAME`                      | no       | The default agent's name, set when the Hub creates it (default `Mizook`)                                                                   |
+| `INSTRUCTIONS`                    | no       | Who you are and how you want work done: goes last in the system prompt                                                                     |
+| `TIMEZONE`                        | no       | IANA zone for the dates the agent sees (default `Asia/Jakarta`)                                                                            |
+
+GitHub gives its notifications only to a [classic token](https://github.com/settings/tokens), never to a fine-grained one. Create the Amp token in [Settings → Access Tokens](https://ampcode.com/settings/access-tokens).
 
 Message the bot before you know your id: it answers a stranger with their Telegram id.
 
@@ -98,10 +105,10 @@ pnpm run build    # build the chat and dashboard into dist/
 `.github/workflows/ci.yml` runs check, typecheck and test on every push. A push to `master` then runs
 `alchemy deploy --stage prod`. Set these in the repository's `production` environment:
 
-| Kind      | Names                                                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Secrets   | `CLOUDFLARE_API_TOKEN`, `BOT_TOKEN`, `MIZOOK_WEBHOOK_SECRET`, `OPENCODE_API_KEY`, `PARALLEL_API_KEY`, `EXA_API_KEY`, `EXECUTOR_TOKEN` |
-| Variables | `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_ALLOWED_USER_IDS`, `EXECUTOR_URL`, `INSTRUCTIONS`, `BUDGET_DAILY`                                  |
+| Kind      | Names                                                                                                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Secrets   | `CLOUDFLARE_API_TOKEN`, `BOT_TOKEN`, `MIZOOK_WEBHOOK_SECRET`, `OPENCODE_API_KEY`, `PARALLEL_API_KEY`, `EXA_API_KEY`, `EXECUTOR_TOKEN`, `GH_NOTIFICATIONS_TOKEN`, `AMP_TOKEN` |
+| Variables | `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_ALLOWED_USER_IDS`, `EXECUTOR_URL`, `INSTRUCTIONS`, `BUDGET_DAILY`                                                                         |
 
 Each name may be a secret or a variable; the workflow reads both.
 
