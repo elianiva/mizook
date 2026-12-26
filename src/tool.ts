@@ -19,6 +19,14 @@ export interface ModelTool<R = never> {
   ) => Effect.Effect<string, { readonly message: string }, R>;
 }
 
+const namespaceOf = (path: string): string => path.slice(0, path.indexOf("."));
+
+/** Whether an agent's tool list, by path or namespace, holds a tool. No list holds every tool. */
+export const allows = (list: ReadonlyArray<string> | undefined, path: string): boolean => {
+  const everyToolAllowed = list === undefined;
+  return everyToolAllowed || list.includes(path) || list.includes(namespaceOf(path));
+};
+
 export type ToolServices<T> = T extends ModelTool<infer R> ? R : never;
 
 export const defineTool = <A, R>(tool: {

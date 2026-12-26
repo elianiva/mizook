@@ -2,19 +2,13 @@ import { CodeMode, Tool, toolError } from "@opencode/codemode";
 import { clipToolOutput } from "@mizook/memory";
 import { Effect, Schema } from "effect";
 import { executorSpecs } from "./policy-tools.ts";
+import { allows } from "./tool.ts";
 import { programTools, toolPaths } from "./tools.ts";
 
 export type Call = (
   name: string,
   args: unknown,
 ) => Effect.Effect<string, { readonly message: string }>;
-
-const namespaceOf = (path: string): string => path.slice(0, path.indexOf("."));
-
-export const allows = (list: ReadonlyArray<string> | undefined, path: string): boolean => {
-  const everyToolAllowed = list === undefined;
-  return everyToolAllowed || list.includes(path) || list.includes(namespaceOf(path));
-};
 
 /** What a check-in may call: nobody is there to stop it, so it reads and keeps follow-ups. */
 const CHECK_IN_TOOLS = [

@@ -1,10 +1,11 @@
 import { validateToolArguments, type Tool } from "@earendil-works/pi-ai";
 import { Arbitrary, Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { allows, catalogText, runProgram, type Call } from "../src/codemode.ts";
+import { catalogText, runProgram, type Call } from "../src/codemode.ts";
 import { ToolError } from "../src/errors.ts";
 import { AutomationIdArgs } from "../src/automation-tools.ts";
 import { DateArgs, ZOOM_DESCRIPTION, ZoomArgs } from "../src/memory-tools.ts";
+import { allows } from "../src/tool.ts";
 import { agentTools, toolPaths } from "../src/tools.ts";
 import { property, text } from "./property.ts";
 
