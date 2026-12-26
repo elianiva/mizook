@@ -3,8 +3,10 @@ import { Effect, Schema } from "effect";
 import { agentsTools, profileTools } from "./agent-tools.ts";
 import { artifactTools } from "./artifact-tools.ts";
 import { automationTools } from "./automation-tools.ts";
+import { CheckIns } from "./check-ins.ts";
 import { ToolError } from "./errors.ts";
-import { isWebPlace } from "./host.ts";
+import { followUpTools } from "./follow-up-tools.ts";
+import { isCheckInPlace, isWebPlace } from "./host.ts";
 import { intentTools } from "./intent-tools.ts";
 import {
   DATE_DESCRIPTION,
@@ -36,6 +38,8 @@ const ExecuteArgs = Schema.Struct({
   ),
 });
 
+const MAX_CHECK_IN_BUBBLES = 3;
+
 const sendToUser = defineTool({
   name: "send_to_user",
   description:
@@ -49,7 +53,14 @@ const sendToUser = defineTool({
           reason: "a web thread has no send_to_user; write your answer as text",
         });
       const texts = a.messages.map((m) => m.trim()).filter((m) => m !== "");
-      yield* (yield* Outbox).send(place, texts);
+      const send = (yield* Outbox).send(place, texts);
+      if (isCheckInPlace(place)) {
+        if (texts.length === 0 || texts.length > MAX_CHECK_IN_BUBBLES)
+          return yield* new ToolError({
+            reason: `a check-in sends 1 to ${MAX_CHECK_IN_BUBBLES} bubbles`,
+          });
+        yield* (yield* CheckIns).speak(send);
+      } else yield* send;
       return `Sent ${texts.length}.`;
     }),
 });
@@ -64,6 +75,7 @@ export const programTools = [
   ...profileTools,
   ...skillTools,
   ...intentTools,
+  ...followUpTools,
   ...policyTools,
   ...automationTools,
 ];
@@ -202,6 +214,17 @@ a skill, do that first.
 An intent (tools.intents.manage) waits for the user to mention something, such as "when I mention the
 launch, remind me about rollback". It is not a timer: use an automation for a clock time. Keep
 triggers specific, and tell the user what you armed.
+
+# Follow-ups and check-ins
+
+When a turn says check-ins are on, you may write to the user first. A follow-up
+(tools.followups.manage) is what you choose to come back to: how the interview went, whether the
+parcel came, a decision they put off. Add one when they mention something whose outcome matters to
+them, set for when the outcome will be known, and tell them in a few words that you will ask. Drop it
+once they settle the matter. A follow-up waits for a good moment and may lapse unsaid, so when they
+ask for a reminder or name a clock time, create an automation instead.
+
+A message starting [check-in] is you waking up on your own, not the user. It says what you may do.
 
 # Policies
 

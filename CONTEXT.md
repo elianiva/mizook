@@ -45,6 +45,13 @@ when a task needs it. An automation can name one to read when it fires.
 **Intent** — an instruction that waits for a later message to mention its trigger words. It is
 prospective memory, not a timer: an automation handles clock time.
 
+**Follow-up** — something the agent chose to come back to, with the earliest time to raise it and a
+day it lapses. It waits for a good moment, where an automation fires at its time.
+
+**Check-in** — a turn the agent starts on its own, in the one place `/proactive here` named. It can
+read but not act, sends at most one message, and usually sends none. It runs under
+`check-in:<place>`, apart from the user's turn there. The chat log keeps only what it told the user.
+
 **Node** — `node(l, i)` covers the 2^l messages from `i·2^l`. A one-line summary of them, at most
 512 bytes, built once. Named `id+n`.
 

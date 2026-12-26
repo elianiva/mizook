@@ -6,6 +6,8 @@ import { Approvals } from "../src/approvals.ts";
 import { Blobs } from "../src/blobs.ts";
 import { Bot } from "../src/bot.ts";
 import { WebThreads } from "../src/chat/threads.ts";
+import { CheckIns } from "../src/check-ins.ts";
+import { FollowUps } from "../src/follow-ups.ts";
 import { WebChatClient } from "../src/chat/web-chat-client.ts";
 import { WebLive } from "../src/chat/web-live.ts";
 import { Commands } from "../src/commands.ts";
@@ -56,6 +58,11 @@ test("the buttons of an approval card fit Telegram's 64 bytes and name their age
   const db = new DatabaseSync(":memory:");
   const stores = Layer.mergeAll(
     Approvals.layer,
+    CheckIns.layer.pipe(
+      Layer.provideMerge(FollowUps.layer),
+      Layer.provide(State.layer),
+      Layer.provide(fakeSettings),
+    ),
     Outbox.layer.pipe(Layer.provide(State.layer)),
     Policies.layer,
     State.layer,

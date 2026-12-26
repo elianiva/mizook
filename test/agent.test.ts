@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { Agent } from "../src/agent.ts";
 import { WebThreads } from "../src/chat/threads.ts";
+import { CheckIns } from "../src/check-ins.ts";
+import { FollowUps } from "../src/follow-ups.ts";
 import { WebChatClient } from "../src/chat/web-chat-client.ts";
 import { WebLive } from "../src/chat/web-live.ts";
 import { Durable } from "../src/durable.ts";
@@ -49,7 +51,17 @@ const startTurn = async (
     Layer.succeed(ProfileStore, profile),
     Logger.layer([Logger.make(({ message }) => void logged.push(String(message)))]),
   );
-  const stores = Layer.mergeAll(Skills.layer, Intents.layer, Usage.layer, WebThreads.layer);
+  const stores = Layer.mergeAll(
+    Skills.layer,
+    Intents.layer,
+    Usage.layer,
+    WebThreads.layer,
+    CheckIns.layer.pipe(
+      Layer.provideMerge(FollowUps.layer),
+      Layer.provide(State.layer),
+      Layer.provide(fakeSettings),
+    ),
+  );
   await Effect.runPromise(
     Agent.use((agent) => agent.begin({ chatId: "telegram:1", text: "hi", requestId: "r1" })).pipe(
       Effect.provide(
@@ -145,7 +157,17 @@ test("memory keeps why a message did not reach the user, and no echo of one that
     Layer.succeed(GlobalSkills, { index: Effect.succeed([]) } as never),
     Layer.succeed(ProfileStore, fakeProfileStore()),
   );
-  const stores = Layer.mergeAll(Skills.layer, Intents.layer, Usage.layer, WebThreads.layer);
+  const stores = Layer.mergeAll(
+    Skills.layer,
+    Intents.layer,
+    Usage.layer,
+    WebThreads.layer,
+    CheckIns.layer.pipe(
+      Layer.provideMerge(FollowUps.layer),
+      Layer.provide(State.layer),
+      Layer.provide(fakeSettings),
+    ),
+  );
   await Effect.runPromise(
     Effect.gen(function* () {
       yield* (yield* State).putTurn({

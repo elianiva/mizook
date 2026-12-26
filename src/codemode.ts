@@ -2,7 +2,7 @@ import { CodeMode, Tool, toolError } from "@opencode/codemode";
 import { clipToolOutput } from "@mizook/memory";
 import { Effect, Schema } from "effect";
 import { executorSpecs } from "./policy-tools.ts";
-import { programTools } from "./tools.ts";
+import { programTools, toolPaths } from "./tools.ts";
 
 export type Call = (
   name: string,
@@ -15,6 +15,21 @@ export const allows = (list: ReadonlyArray<string> | undefined, path: string): b
   const everyToolAllowed = list === undefined;
   return everyToolAllowed || list.includes(path) || list.includes(namespaceOf(path));
 };
+
+/** What a check-in may call: nobody is there to stop it, so it reads and keeps follow-ups. */
+const CHECK_IN_TOOLS = [
+  "memory",
+  "files",
+  "web",
+  "executor",
+  "followups",
+  "agents.ask",
+  "automations.list",
+];
+
+/** The tools of an agent's list that a check-in may call too. */
+export const checkInTools = (list: ReadonlyArray<string> | undefined): ReadonlyArray<string> =>
+  toolPaths.filter((path) => allows(CHECK_IN_TOOLS, path) && allows(list, path));
 
 const toolsByNamespace = (list: ReadonlyArray<string> | undefined, call: Call) => {
   const byNamespace: Record<string, Record<string, Tool.Tool>> = {};

@@ -4,7 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { Agent } from "../src/agent.ts";
 import { Backup } from "../src/backup.ts";
+import { CheckIns } from "../src/check-ins.ts";
 import { COMMANDS, menuWith } from "../src/command-list.ts";
+import { FollowUps } from "../src/follow-ups.ts";
 import { Commands } from "../src/commands.ts";
 import { InvalidInput } from "../src/errors.ts";
 import { Agents, AutomationsClient, GlobalSkills, ProfileStore } from "../src/host.ts";
@@ -127,6 +129,11 @@ test("/restore lists backups by agent and day, and restores the newest one of th
   );
   const stores = Layer.mergeAll(
     State.layer,
+    CheckIns.layer.pipe(
+      Layer.provideMerge(FollowUps.layer),
+      Layer.provide(State.layer),
+      Layer.provide(fakeSettings),
+    ),
     Intents.layer,
     Policies.layer,
     Skills.layer,

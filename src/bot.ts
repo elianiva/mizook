@@ -11,10 +11,11 @@ import {
   type Thread,
 } from "chat";
 import { clipToolOutput } from "@mizook/memory";
-import { Context, Duration, Effect, Layer, Redacted, Schedule } from "effect";
+import { Cause, Context, Duration, Effect, Layer, Redacted, Schedule } from "effect";
 import { Agent, type AgentError } from "./agent.ts";
 import { applyAgentAction } from "./agent-manage.ts";
 import { chunk } from "./chunk.ts";
+import { CheckIns } from "./check-ins.ts";
 import { Settings } from "./config.ts";
 import { TelegramError, type StateError } from "./errors.ts";
 import { Outbox } from "./outbox.ts";
@@ -31,7 +32,7 @@ import { WebThreads } from "./chat/threads.ts";
 import { ServerFrame } from "@mizook/chat-sync";
 import type { WebTurnResult } from "./chat/types.ts";
 import type { Attachment } from "@mizook/chat-sync";
-import { Agents, isWebPlace, Self } from "./host.ts";
+import { Agents, checkInPlace, isCheckInPlace, isWebPlace, postingPlace, Self } from "./host.ts";
 import { Usage } from "./usage.ts";
 import { State } from "./state.ts";
 
@@ -58,6 +59,8 @@ export class Bot extends Context.Service<
       waitUntil: (task: Promise<unknown>) => void,
     ): Effect.Effect<Response, TelegramError>;
     readonly recover: Effect.Effect<void, AgentError | TelegramError>;
+    /** Lets the agent wake up on its own, when a check-in may start now. */
+    readonly checkIn: Effect.Effect<void, StateError>;
     turn(
       place: string,
       text: string,
@@ -94,6 +97,7 @@ export class Bot extends Context.Service<
       const media = yield* Media;
       const blobs = yield* Blobs;
       const usage = yield* Usage;
+      const checkIns = yield* CheckIns;
       const self = yield* Self;
       const agents = yield* Agents;
       const webChat = yield* WebChatClient;
@@ -207,7 +211,7 @@ export class Bot extends Context.Service<
         );
 
       const deliver = (threadId: string, text: string): Effect.Effect<void, TelegramError> =>
-        isWebPlace(threadId) ? postToWeb(threadId, text) : post(threadId, text);
+        isWebPlace(threadId) ? postToWeb(threadId, text) : post(postingPlace(threadId), text);
 
       yield* outbox.attach(deliver);
 
@@ -399,6 +403,7 @@ export class Bot extends Context.Service<
         const isTelegramRedelivery = !(yield* state.firstSeen(`${place}:${messageId}`));
         if (isTelegramRedelivery) return;
         yield* state.setMeta(LAST_TALKED_PLACE_META_KEY, place);
+        yield* checkIns.heard;
         let text = said;
         const runStillBeingTyped = burstsByChat.get(place);
         if (runStillBeingTyped) {
@@ -488,6 +493,7 @@ export class Bot extends Context.Service<
               running: pending.some((turn) => turn.chatId === place),
             };
           }
+          yield* checkIns.heard;
           const started = yield* agent.begin({
             chatId: place,
             text: said,
@@ -524,9 +530,39 @@ export class Bot extends Context.Service<
           return { ok: true as const, folded: false, running: true };
         });
 
-      const nextWake = Effect.map(agent.pending, (pending) =>
-        pending.length > 0 ? Date.now() + RECOVER_AFTER_MS : undefined,
+      const nextWake = Effect.flatMap(agent.pending, (pending) =>
+        pending.length > 0 ? Effect.sync(() => Date.now() + RECOVER_AFTER_MS) : checkIns.nextAt,
       );
+
+      const failCheckIn = (cause: Cause.Cause<unknown>) =>
+        Effect.logError("check-in failed", cause).pipe(
+          Effect.andThen(checkIns.end("failed", String(Cause.squash(cause)))),
+        );
+
+      /** Waits for a check-in's turn. Its text is a note for the log, so nothing is posted here. */
+      const endCheckIn = (place: string) =>
+        agent.finish(place).pipe(
+          Effect.flatMap((note) => checkIns.end("quiet", note)),
+          Effect.catchCause(failCheckIn),
+        );
+
+      const checkIn = Effect.gen(function* () {
+        const started = yield* checkIns.begin;
+        if (started === undefined) return;
+        const place = checkInPlace(started.place);
+        yield* Effect.gen(function* () {
+          yield* holdChat(place);
+          const overBudget = yield* budgetRefusal;
+          if (overBudget !== undefined) return yield* checkIns.end("failed", overBudget);
+          yield* agent.begin({
+            chatId: place,
+            text: started.prompt,
+            requestId: `check-in:${started.id}`,
+            source: "scheduled",
+          });
+          yield* endCheckIn(place);
+        }).pipe(Effect.scoped, Effect.catchCause(failCheckIn));
+      });
 
       const approve = (id: number, approved: boolean, always = false) =>
         Effect.gen(function* () {
@@ -678,6 +714,7 @@ export class Bot extends Context.Service<
         nextWake,
         turn: (place, text, requestId) => startTurn(text, requestId, "scheduled", place),
         beginWebTurn,
+        checkIn,
         postTo: (place, text) =>
           Effect.flatMap(resolvePlace(place), (target) => deliver(target, text)),
         webhook: (request, waitUntil) =>
@@ -691,7 +728,12 @@ export class Bot extends Context.Service<
           for (const turn of turns) {
             if (!isOrphanOfRestart(turn.chatId)) continue;
             yield* Effect.scoped(
-              Effect.andThen(holdChat(turn.chatId), waitForAnswerAndPost(turn.chatId)),
+              Effect.andThen(
+                holdChat(turn.chatId),
+                isCheckInPlace(turn.chatId)
+                  ? endCheckIn(turn.chatId)
+                  : waitForAnswerAndPost(turn.chatId),
+              ),
             ).pipe(
               Effect.catchCause((cause) =>
                 Effect.logError(`recovering the turn of ${turn.chatId} failed`, cause),

@@ -7,6 +7,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { clipToolOutput, Memory, type StoreError } from "@mizook/memory";
 import { Context, DateTime, Effect, Layer } from "effect";
+import { CheckIns } from "./check-ins.ts";
 import { Settings } from "./config.ts";
 import type { Activity, ChatMessage, TurnOutcome, TurnView } from "@mizook/chat-sync";
 import { WebChatClient } from "./chat/web-chat-client.ts";
@@ -15,9 +16,17 @@ import { WebThreads } from "./chat/threads.ts";
 import { retryOf, timeThoughts, turnParts } from "./chat/turn-view.ts";
 import { Durable } from "./durable.ts";
 import { DurableError, type StateError } from "./errors.ts";
+import { describeFollowUp, FollowUps } from "./follow-ups.ts";
 import { formatDate } from "./format.ts";
 import { Handlers, isFailureText } from "./handlers.ts";
-import { describeProfile, EMPTY_PROFILE, GlobalSkills, isWebPlace, ProfileStore } from "./host.ts";
+import {
+  describeProfile,
+  EMPTY_PROFILE,
+  GlobalSkills,
+  isCheckInPlace,
+  isWebPlace,
+  ProfileStore,
+} from "./host.ts";
 import { Intents, type Intent } from "./intents.ts";
 import { replyText } from "./reply-text.ts";
 import { Models } from "./models.ts";
@@ -114,6 +123,10 @@ export class Agent extends Context.Service<
   Agent,
   {
     begin(incoming: Incoming): Effect.Effect<"started" | "folded", AgentError>;
+    /**
+     * Waits for the turn and gives the text to post, if any. A check-in's text is its note on why
+     * it wrote or not, never a post, and a check-in that breaks off fails.
+     */
     finish(chatId: string): Effect.Effect<string, AgentError>;
     stop(chatId: string): Effect.Effect<boolean, AgentError>;
     ask(question: string): Effect.Effect<string, AgentError>;
@@ -136,6 +149,8 @@ export class Agent extends Context.Service<
       const profileStore = yield* ProfileStore;
       const skills = yield* Skills;
       const intents = yield* Intents;
+      const checkIns = yield* CheckIns;
+      const followUps = yield* FollowUps;
       const webChat = yield* WebChatClient;
       const webLive = yield* WebLive;
       const webThreads = yield* WebThreads;
@@ -238,18 +253,33 @@ export class Agent extends Context.Service<
         };
       };
 
+      const followUpText = Effect.gen(function* () {
+        if ((yield* checkIns.place) === undefined) return "";
+        const open = yield* followUps.open;
+        return [
+          "Check-ins are on.",
+          open.length === 0 ? "No follow-up is open." : "Open follow-ups:",
+          ...open.map((followUp) => `- ${describeFollowUp(followUp, settings.timezone)}`),
+        ].join("\n");
+      });
+
       const logTranscript = Effect.fnUntraced(function* (
         place: string,
         entries: readonly EntryRecord[],
       ) {
+        // The user never saw what a check-in read, so memory keeps only what it told them.
+        const unattended = isCheckInPlace(place);
+        const told = unattended && (yield* outbox.take(place)) > 0;
         const said = (text: string) =>
-          isWebPlace(place)
-            ? state.say(place, "agent", text).pipe(Effect.andThen(memory.append("agent", text)))
-            : memory.append("agent", text);
+          unattended && !told
+            ? Effect.void
+            : isWebPlace(place)
+              ? state.say(place, "agent", text).pipe(Effect.andThen(memory.append("agent", text)))
+              : memory.append("agent", text);
         for (const entry of entries) {
           const message = entry.model?.[0];
           if (entry.kind === "pi.assistant" && message?.role === "assistant") {
-            yield* usage.record("turn", main.id, message.usage);
+            yield* usage.record(unattended ? "check-in" : "turn", main.id, message.usage);
             let reply = "";
             const flush = Effect.suspend(() => {
               const text = reply.trim();
@@ -257,7 +287,7 @@ export class Agent extends Context.Service<
               return text === "" ? Effect.void : said(text);
             });
             for (const block of message.content) {
-              if (block.type === "text") reply += block.text;
+              if (block.type === "text") reply += unattended ? "" : block.text;
               else if (block.type === "toolCall" && block.name === "send_to_user") {
                 yield* flush;
                 const sentToUserCountsAsReply = Array.isArray(block.arguments.messages)
@@ -266,7 +296,7 @@ export class Agent extends Context.Service<
                 for (const text of sentToUserCountsAsReply) {
                   yield* said(text.trim());
                 }
-              } else if (block.type === "toolCall") {
+              } else if (block.type === "toolCall" && !unattended) {
                 yield* flush;
                 yield* memory.append("tool", `${block.name} ${JSON.stringify(block.arguments)}`);
               }
@@ -275,6 +305,7 @@ export class Agent extends Context.Service<
           } else if (
             entry.kind === "pi.tool-result" &&
             message?.role === "toolResult" &&
+            (!unattended || (told && message.toolName === "send_to_user")) &&
             // What it said is logged from the call; its result matters only when some did not arrive.
             (message.toolName !== "send_to_user" ||
               message.isError ||
@@ -316,10 +347,12 @@ export class Agent extends Context.Service<
           : [];
         // A web thread's turn sees only that thread, and memory only when it searches.
         const isolated = isWebPlace(incoming.chatId);
+        const unattended = isCheckInPlace(incoming.chatId);
         // What changes each turn goes last, so the provider caches the stable prefix.
         const turnContext = [
           describeProfile(yield* profileOrEmpty),
-          skillCatalogue(yield* skills.index, yield* globalSkillsOrNone),
+          unattended ? "" : skillCatalogue(yield* skills.index, yield* globalSkillsOrNone),
+          yield* followUpText,
           isolated ? WEB_THREAD_NOTE : "",
           intentText(woke),
           `Now: ${yield* now}`,
@@ -332,6 +365,8 @@ export class Agent extends Context.Service<
           yield* state.say(incoming.chatId, "user", incoming.text);
           yield* memory.append("user", said);
           turnText = [earlier, turnContext, said].filter((part) => part !== "").join("\n\n");
+        } else if (unattended) {
+          turnText = [(yield* memory.renderView).text, turnContext, said].join("\n\n");
         } else {
           turnText = (yield* memory.beginTurn(said, { context: turnContext })).text;
         }
@@ -464,6 +499,11 @@ export class Agent extends Context.Service<
         turnInputs.delete(conversation.id);
         durable.turnImages.delete(conversation.id);
         yield* state.deleteTurn(chatId);
+        if (isCheckInPlace(chatId) && outcome !== "done")
+          return yield* new DurableError({
+            operation: "check-in",
+            cause: last?.reason ?? "no answer",
+          });
         const sentToUser = (yield* outbox.take(chatId)) > 0;
         return sentToUser || live !== undefined ? "" : fallbackReply;
       });

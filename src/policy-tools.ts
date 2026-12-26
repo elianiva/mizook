@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { Approvals } from "./approvals.ts";
 import { ToolError } from "./errors.ts";
 import { Executor, pausedExecution } from "./executor.ts";
+import { isCheckInPlace } from "./host.ts";
 import { describePolicy, Policies } from "./policies.ts";
 import { defineTool, described } from "./tool.ts";
 
@@ -93,9 +94,18 @@ export const executorTool = defineTool({
       if (decision === "deny") {
         return yield* new ToolError({ reason: `a policy denies ${target}` });
       }
+      const onlyReads = place !== undefined && isCheckInPlace(place);
+      const refusedInCheckIn = new ToolError({
+        reason: `${target} needs the user, and a check-in runs without them. Offer it to them instead.`,
+      });
+      if (onlyReads && decision === "ask") return yield* refusedInCheckIn;
       const out = yield* executor.call(a.tool, call);
       const paused = pausedExecution(out);
       if (!paused) return clipToolOutput(out);
+      if (onlyReads) {
+        yield* executor.call("resume", { executionId: paused.executionId, action: "decline" });
+        return yield* refusedInCheckIn;
+      }
       if (decision === "allow") {
         const resumed = yield* executor.call("resume", {
           executionId: paused.executionId,

@@ -19,7 +19,7 @@ export class Usage extends Context.Service<
   Usage,
   {
     record(
-      kind: "turn" | "memory" | "ask" | "title",
+      kind: "turn" | "check-in" | "memory" | "ask" | "title",
       model: string,
       usage: ModelUsage,
     ): Effect.Effect<void, StateError>;

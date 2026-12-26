@@ -249,7 +249,7 @@ export class AgentObject extends DurableObject<Env> {
   async runTurn(place: string, text: string, requestId: string): Promise<string> {
     const reply = this.runtime.runPromise(Bot.use((bot) => bot.turn(place, text, requestId)));
     await this.rearmAlarm();
-    return reply;
+    return reply.finally(() => this.rearmAlarm());
   }
 
   async postTo(place: string, text: string): Promise<void> {
@@ -465,7 +465,10 @@ export class AgentObject extends DurableObject<Env> {
     if (request.headers.get("upgrade")?.toLowerCase() === "websocket")
       return this.openWebThread(request);
     const response = await this.runtime.runPromise(
-      Bot.use((bot) => bot.webhook(request, (task) => this.ctx.waitUntil(task))),
+      Bot.use((bot) =>
+        // The turn may keep a follow-up, so the alarm is set again once it ends.
+        bot.webhook(request, (task) => this.ctx.waitUntil(task.finally(() => this.rearmAlarm()))),
+      ),
     );
     await this.rearmAlarm();
     return response;
@@ -485,6 +488,10 @@ export class AgentObject extends DurableObject<Env> {
     await attempt(
       "backup",
       Backup.use((backup) => backup.backupIfDue(Date.now())),
+    );
+    await attempt(
+      "check-in",
+      Bot.use((bot) => bot.checkIn),
     );
     await this.rearmAlarm();
   }

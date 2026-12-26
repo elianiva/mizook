@@ -1,7 +1,9 @@
 import { Context, Effect, Layer } from "effect";
 import { Agent, type AgentError } from "./agent.ts";
+import { CheckIns, DAY_ENDS_AT_HOUR, DAY_STARTS_AT_HOUR } from "./check-ins.ts";
 import { COMMANDS } from "./command-list.ts";
 import { Settings } from "./config.ts";
+import { describeFollowUp, FollowUps } from "./follow-ups.ts";
 import { formatDate } from "./format.ts";
 import { Backup } from "./backup.ts";
 import {
@@ -34,6 +36,8 @@ export class Commands extends Context.Service<
       const settings = yield* Settings;
       const state = yield* State;
       const intents = yield* Intents;
+      const checkIns = yield* CheckIns;
+      const followUps = yield* FollowUps;
       const policies = yield* Policies;
       const skills = yield* Skills;
       const usage = yield* Usage;
@@ -156,6 +160,45 @@ export class Commands extends Context.Service<
                 : `No skill "${name}".`;
             }
             return "Use /skills, /skills show <name>, or /skills delete <name>.";
+          }
+          case "proactive": {
+            const [verb = "", rawId = ""] = arg.split(/\s+/);
+            switch (verb) {
+              case "here":
+                if (!place.startsWith("telegram:")) return "Send /proactive here in Telegram.";
+                yield* checkIns.turnOn(place);
+                return `${self.slug} may now write first here, between ${DAY_STARTS_AT_HOUR}:00 and ${DAY_ENDS_AT_HOUR}:00 ${settings.timezone}. Stop it with /proactive off.`;
+              case "off":
+                yield* checkIns.turnOff;
+                return `${self.slug} only answers now.`;
+              case "drop": {
+                const id = Number(rawId);
+                if (!Number.isInteger(id) || id < 1) return "Use /proactive drop <id>.";
+                return (yield* followUps.drop(id))
+                  ? `Dropped #${id}.`
+                  : `No open follow-up #${id}.`;
+              }
+              case "": {
+                const date = (at: number) => formatDate(new Date(at), settings.timezone);
+                const where = yield* checkIns.place;
+                const next = yield* checkIns.nextAt;
+                const open = yield* followUps.open;
+                const recent = yield* checkIns.recent;
+                return [
+                  where === undefined
+                    ? `${self.slug} only answers. Let it write first with /proactive here.`
+                    : `${self.slug} may write first in ${yield* agents.placeLabel(where)}. ${next === undefined ? "No check-in planned." : `Next check-in: ${date(Math.max(next, Date.now()))}.`}`,
+                  ...(open.length === 0 ? [] : ["Follow-ups:"]),
+                  ...open.map((followUp) => describeFollowUp(followUp, settings.timezone)),
+                  ...(recent.length === 0 ? [] : ["Last check-ins:"]),
+                  ...recent.map(
+                    (c) => `${date(c.started)}: ${c.status}${c.note === "" ? "" : `. ${c.note}`}`,
+                  ),
+                ].join("\n");
+              }
+              default:
+                return "Use /proactive, or /proactive here|off|drop <id>.";
+            }
           }
           case "intents": {
             const [verb = "", rawId = ""] = arg.split(/\s+/);

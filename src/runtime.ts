@@ -9,6 +9,7 @@ import { Browser } from "./browser.ts";
 import { Settings, settingsFrom } from "./config.ts";
 import { Durable } from "./durable.ts";
 import type { Env } from "./env.ts";
+import { FollowUps } from "./follow-ups.ts";
 import { formatDate } from "./format.ts";
 import { Models } from "./models.ts";
 import {
@@ -29,6 +30,7 @@ import { Outbox } from "./outbox.ts";
 import { Handlers } from "./handlers.ts";
 import { Approvals } from "./approvals.ts";
 import { Artifacts } from "./artifacts.ts";
+import { CheckIns } from "./check-ins.ts";
 import { Commands } from "./commands.ts";
 import { Backup } from "./backup.ts";
 import { Blobs } from "./blobs.ts";
@@ -146,7 +148,13 @@ export const makeRuntime = (storage: DurableObjectStorage, env: Env, host: Capab
     ),
     Layer.provideMerge(Web.layer),
     Layer.provideMerge(FetchHttpClient.layer),
-    Layer.provideMerge(Layer.merge(Intents.layer, Policies.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Intents.layer,
+        Policies.layer,
+        CheckIns.layer.pipe(Layer.provideMerge(FollowUps.layer)),
+      ),
+    ),
     Layer.provideMerge(Skills.layer),
     Layer.provideMerge(State.layer),
     Layer.provideMerge(sqliteStore(sql)),

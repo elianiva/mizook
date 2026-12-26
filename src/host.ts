@@ -151,6 +151,20 @@ export const agentSlug = (text: string): string => text.trim().replace(/^\//, ""
 /** Whether a place names a web thread rather than a Telegram chat. */
 export const isWebPlace = (place: string): boolean => place.startsWith("web:");
 
+const CHECK_IN_PREFIX = "check-in:";
+
+/**
+ * The place a check-in's own turn runs under. It differs from the place it may write to, so a
+ * message the user sends meanwhile starts a turn of its own instead of joining the check-in.
+ */
+export const checkInPlace = (place: string): string => `${CHECK_IN_PREFIX}${place}`;
+
+export const isCheckInPlace = (place: string): boolean => place.startsWith(CHECK_IN_PREFIX);
+
+/** Where a message for a place is posted. */
+export const postingPlace = (place: string): string =>
+  isCheckInPlace(place) ? place.slice(CHECK_IN_PREFIX.length) : place;
+
 export const shortPlace = (place: string): string => {
   const [, chat, topic] = /^telegram:(-?\d+)(?::(\d+))?$/.exec(place) ?? [];
   if (chat === undefined) return place;

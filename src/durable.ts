@@ -19,9 +19,9 @@ import { Context, Effect, Layer } from "effect";
 import { DurableError } from "./errors.ts";
 import { Models } from "./models.ts";
 import { Handlers } from "./handlers.ts";
-import { Self } from "./host.ts";
+import { isCheckInPlace, Self } from "./host.ts";
 import { State } from "./state.ts";
-import { runProgram } from "./codemode.ts";
+import { checkInTools, runProgram } from "./codemode.ts";
 import { agentTools } from "./tools.ts";
 import { Blobs } from "./blobs.ts";
 import { imageForModel, notedImageKeys } from "./vision.ts";
@@ -97,7 +97,9 @@ export class Durable extends Context.Service<
                 await run(
                   Effect.flatMap(placeOf(api.conversationId), (place) =>
                     runProgram(
-                      self.tools,
+                      place !== undefined && isCheckInPlace(place)
+                        ? checkInTools(self.tools)
+                        : self.tools,
                       (name, input) => handlers.run(name, input, place),
                       // pi-durable checked the arguments against the tool's parameters.
                       (args as { code: string }).code,

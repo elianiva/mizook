@@ -14,6 +14,10 @@ export const COMMANDS = [
   { command: "profile", description: "Show or reset the profile every agent shares" },
   { command: "skills", description: "List, show or delete the agent's skills" },
   { command: "intents", description: "List or cancel standing intents" },
+  {
+    command: "proactive",
+    description: "Let the agent write first: here, off, or drop <id>",
+  },
   { command: "policies", description: "List, add or remove approval rules" },
   { command: "automations", description: "List, pause, resume, test or cancel automations" },
   { command: "runs", description: "Show the last runs of automations" },
