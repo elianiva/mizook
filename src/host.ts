@@ -165,8 +165,13 @@ export const isCheckInPlace = (place: string): boolean => place.startsWith(CHECK
 export const postingPlace = (place: string): string =>
   isCheckInPlace(place) ? place.slice(CHECK_IN_PREFIX.length) : place;
 
+const TELEGRAM_PLACE = /^telegram:(-?\d+)(?::(\d+))?$/;
+
+/** Whether text names a place by its id, rather than by a label such as "group". */
+export const isPlaceId = (text: string): boolean => TELEGRAM_PLACE.test(text) || isWebPlace(text);
+
 export const shortPlace = (place: string): string => {
-  const [, chat, topic] = /^telegram:(-?\d+)(?::(\d+))?$/.exec(place) ?? [];
+  const [, chat, topic] = TELEGRAM_PLACE.exec(place) ?? [];
   if (chat === undefined) return place;
   if (topic !== undefined) return `topic ${topic}`;
   return chat.startsWith("-") ? "group" : "DM";

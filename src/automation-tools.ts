@@ -8,6 +8,7 @@ import {
   agentSlug,
   AutomationsClient,
   GlobalSkills,
+  isPlaceId,
   Self,
 } from "./host.ts";
 import { describeAutomation } from "./runner.ts";
@@ -64,7 +65,7 @@ const AutomationCreateArgs = Schema.Struct({
   place: Schema.optionalKey(
     described(
       Schema.String,
-      'turn and post: where it talks, a place id. Default: here. "last" is wherever that agent talked last.',
+      'turn and post: where it talks. Leave it out for here. "last" is wherever that agent talked last. Another place needs its id, such as telegram:-1001234:56; a label such as "group" does not work.',
     ),
   ),
   call_url: Schema.optionalKey(described(Schema.String, "webhook action: the https URL to call.")),
@@ -127,6 +128,10 @@ const oneLineWithWebhookLink = (a: Automation, agents: ReadonlyArray<AgentInfo>)
 
 const actionOf = (a: typeof AutomationCreateArgs.Type, place: string | undefined) =>
   Effect.gen(function* () {
+    if (a.place !== undefined && a.place !== "last" && !isPlaceId(a.place))
+      return yield* new ToolError({
+        reason: `"${a.place}" is not a place id. Leave place out to talk here. For another chat, ask the user to make this request there.`,
+      });
     const where = a.place === "last" ? "" : (a.place ?? place ?? "");
     switch (a.action ?? "turn") {
       case "turn": {

@@ -632,3 +632,24 @@ test("a command's reply reaches Telegram as plain text, with its lines and # num
   expect(t.plainTexts).toHaveLength(1);
   expect(t.plainTexts[0]).toMatch(/\nFollow-ups:\n#1 after .*Ask about the parcel\.$/);
 });
+
+test("an automation that stored a label talks in the check-in place or the last place with that label, and nowhere else", async () => {
+  const t = await startAgent("2026-12-26T10:00:00");
+  await t.agent.runtime.runPromise(
+    Commands.use((commands) => commands.run("telegram:-100", "/proactive here")),
+  );
+  await t.say("hi");
+  t.posted.length = 0;
+  const postTo = (place: string) =>
+    t.agent.runtime.runPromise(Bot.use((bot) => bot.postTo(place, "an alert")));
+  await postTo("group");
+  await postTo("DM");
+  await expect(postTo("topic 9")).rejects.toThrow("names no place");
+  t.world.model = (_, step) => (step === 0 ? send("the brief") : { text: "" });
+  await t.agent.runtime.runPromise(Bot.use((bot) => bot.turn("group", "brief me", "auto:6")));
+  expect(t.posted).toEqual([
+    { chat: "-100", text: "an alert" },
+    { chat: "7", text: "an alert" },
+    { chat: "-100", text: "the brief" },
+  ]);
+}, 20_000);

@@ -33,7 +33,16 @@ import { WebThreads } from "./chat/threads.ts";
 import { ServerFrame } from "@mizook/chat-sync";
 import type { WebTurnResult } from "./chat/types.ts";
 import type { Attachment } from "@mizook/chat-sync";
-import { Agents, checkInPlace, isCheckInPlace, isWebPlace, postingPlace, Self } from "./host.ts";
+import {
+  Agents,
+  checkInPlace,
+  isCheckInPlace,
+  isPlaceId,
+  isWebPlace,
+  postingPlace,
+  Self,
+  shortPlace,
+} from "./host.ts";
 import { Usage } from "./usage.ts";
 import { State } from "./state.ts";
 
@@ -437,14 +446,25 @@ export class Bot extends Context.Service<
 
       const resolvePlace = (place: string) =>
         Effect.gen(function* () {
-          const target = place || (yield* state.meta(LAST_TALKED_PLACE_META_KEY));
-          if (!target) {
+          if (isPlaceId(place)) return place;
+          const last = yield* state.meta(LAST_TALKED_PLACE_META_KEY);
+          if (place === "") {
+            if (last) return last;
             return yield* new TelegramError({
               operation: "place",
               cause: "nobody has talked to this agent yet",
             });
           }
-          return target;
+          // Automations made before the tool checked places may hold a label, such as "group".
+          for (const known of [yield* checkIns.place, last]) {
+            if (known === undefined) continue;
+            if (place === shortPlace(known) || place === (yield* agents.placeLabel(known)))
+              return known;
+          }
+          return yield* new TelegramError({
+            operation: "place",
+            cause: `"${place}" names no place this agent knows`,
+          });
         });
 
       const startTurn = (

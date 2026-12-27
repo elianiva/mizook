@@ -1,9 +1,13 @@
 import { Arbitrary, Effect, Exit, Layer, Schema } from "effect";
 import { DatabaseSync } from "node:sqlite";
-import { expect } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { Sql } from "../src/sql.ts";
+import { automationTools } from "../src/automation-tools.ts";
 import { Automations } from "../src/automations.ts";
+import { Agents, AutomationsClient, GlobalSkills } from "../src/host.ts";
 import { Action, type Spec } from "../src/schedule.ts";
+import { Skills } from "../src/skills.ts";
+import { fakeAgents, fakeSelf, fakeSettings } from "./fake-host.ts";
 import { int, oneOf, property } from "./property.ts";
 import { driverOf } from "./sqlite.ts";
 
@@ -228,3 +232,53 @@ property(
     ),
   { runs: 40 },
 );
+
+test("an automation talks here, where its agent talked last, or at a place id, and a place's label is refused", async () => {
+  const here = "telegram:-100:5";
+  const made: Action[] = [];
+  const services = Layer.mergeAll(
+    fakeSelf,
+    fakeSettings,
+    Layer.succeed(Agents, fakeAgents()),
+    Layer.succeed(Skills, {} as never),
+    Layer.succeed(GlobalSkills, {} as never),
+    Layer.succeed(AutomationsClient, {
+      create: (spec: Spec, action: Action) =>
+        Effect.sync(() => {
+          made.push(action);
+          return { id: 1, spec, action, nextAt: 0, active: true };
+        }),
+    } as never),
+  );
+  const create = automationTools.find((tool) => tool.path === "automations.create")!;
+  const placed = (place: string | undefined) =>
+    Effect.runPromise(
+      create
+        .run(
+          {
+            trigger: "cron",
+            cron: "0 8 * * *",
+            prompt: "brief me",
+            ...(place !== undefined && { place }),
+          },
+          here,
+        )
+        .pipe(
+          Effect.match({
+            onSuccess: () => {
+              const action = made.at(-1);
+              return action?.kind === "turn" ? action.place : undefined;
+            },
+            onFailure: (error) => error.message,
+          }),
+          Effect.provide(services),
+        ),
+    );
+  expect(await placed(undefined)).toBe(here);
+  expect(await placed("last")).toBe("");
+  expect(await placed("telegram:42")).toBe("telegram:42");
+  expect(await placed("web:abc")).toBe("web:abc");
+  for (const label of ["group", "DM", "topic 5", "telegram:group"])
+    expect(await placed(label)).toContain(`"${label}" is not a place id`);
+  expect(made).toHaveLength(4);
+});
