@@ -3,7 +3,7 @@ import { Context, DateTime, Effect, Layer } from "effect";
 import { Automations, type Automation } from "./automations.ts";
 import { ActionError, type ScheduleError, type StateError } from "./errors.ts";
 import { formatDate } from "./format.ts";
-import type { AgentInfo } from "./host.ts";
+import { type AgentInfo, AUTOMATION_MESSAGE_PREFIX } from "./host.ts";
 import { Runs } from "./runs.ts";
 import type { Action, Spec } from "./schedule.ts";
 import { Web } from "./search.ts";
@@ -107,7 +107,7 @@ export class Runner extends Context.Service<
               const reply = yield* targets.turn(
                 action.agent,
                 action.place,
-                `[automation #${a.id}] ${skill}${action.prompt}${brought}`,
+                `${AUTOMATION_MESSAGE_PREFIX}${a.id}] ${skill}${action.prompt}${brought}`,
                 requestId,
               );
               return { status: "succeeded", output: reply } as const;

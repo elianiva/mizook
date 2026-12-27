@@ -403,6 +403,75 @@ test("a check-in cut off by a restart ends without posting its note", async () =
   expect(await t.last()).toMatchObject({ status: "quiet", note: "Nothing is open." });
 });
 
+test("an automation that sends nothing keeps its closing note out of the chat and memory, also after a restart", async () => {
+  const t = await startAgent("2026-12-26T10:00:00");
+  const event = (text: string, id: string) =>
+    t.agent.runtime.runPromise(Bot.use((bot) => bot.turn("telegram:7", text, id)));
+  t.world.model = () => ({ text: "Silent: the owner closed it." });
+  expect(await event("[automation #4] Alert me to new issues.", "hook:4:a")).toBe(
+    "Silent: the owner closed it.",
+  );
+  expect(t.posted).toEqual([]);
+  expect(await t.log()).toEqual(["user: [automation #4] Alert me to new issues."]);
+
+  let cutOff: Promise<unknown> = Promise.resolve();
+  await new Promise<void>((asked) => {
+    t.world.model = () => {
+      asked();
+      return new Promise<Reply>(() => {});
+    };
+    cutOff = event("[automation #4] Alert me again.", "hook:4:b").catch(() => {});
+  });
+  await t.agent.runtime.dispose();
+  await cutOff;
+  t.world.model = () => ({ text: "Silent: still the owner." });
+  t.agent.runtime = t.boot();
+  await t.agent.runtime.runPromise(Bot.use((bot) => bot.recover));
+  expect(t.posted).toEqual([]);
+}, 20_000);
+
+test("an automation that writes its alert as closing text still reaches the chat and memory, once", async () => {
+  const t = await startAgent("2026-12-26T10:00:00");
+  const event = (id: string) =>
+    t.agent.runtime.runPromise(
+      Bot.use((bot) => bot.turn("telegram:7", "[automation #4] Alert me to new issues.", id)),
+    );
+  t.world.model = () => ({ text: "Silent failure in CI: the deploy job never ran." });
+  await event("hook:4:a");
+  t.world.model = (_, step) => (step === 0 ? send("new issue #9") : { text: "Alert sent." });
+  await event("hook:4:b");
+  expect(t.posted.map((p) => p.text)).toEqual([
+    "Silent failure in CI: the deploy job never ran.",
+    "new issue #9",
+  ]);
+  expect(await t.log()).toContain("agent: Silent failure in CI: the deploy job never ran.");
+}, 20_000);
+
+test("a user who writes during an automation's turn gets its closing text, but another automation's event does not post it", async () => {
+  const t = await startAgent("2026-12-26T10:00:00");
+  const event = (text: string, id: string) =>
+    t.agent.runtime.runPromise(Bot.use((bot) => bot.turn("telegram:7", text, id)));
+  t.world.model = async (_, step) => {
+    if (step === 0) {
+      await event("[automation #5] Another event.", "hook:5:a");
+      return execute("return 1");
+    }
+    return { text: "Silent: nothing new." };
+  };
+  await event("[automation #4] An event.", "hook:4:a");
+  expect(t.posted).toEqual([]);
+
+  t.world.model = async (_, step) => {
+    if (step === 0) {
+      await t.say("what's up?");
+      return execute("return 1");
+    }
+    return { text: "not much" };
+  };
+  await event("[automation #4] A later event.", "hook:4:b");
+  expect(t.posted).toEqual([{ chat: "7", text: "not much" }]);
+}, 20_000);
+
 test("after /proactive off the agent never wakes on its own", async () => {
   const t = await startAgent("2026-12-26T10:00:00");
   await t.command("/proactive here");

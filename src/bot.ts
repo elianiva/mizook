@@ -290,8 +290,8 @@ export class Bot extends Context.Service<
       const waitForAnswerAndPost = (place: string, typingStarted = false, renameFrom?: string) =>
         Effect.gen(function* () {
           if (!typingStarted) yield* keepTyping(place);
-          const reply = yield* agent.finish(place);
-          if (reply.trim() !== "") yield* deliver(place, reply);
+          const { text: reply, post: shouldPost } = yield* agent.finish(place);
+          if (shouldPost && reply.trim() !== "") yield* deliver(place, reply);
           yield* postApprovalCards(place);
           if (isWebPlace(place)) {
             if (renameFrom !== undefined) {
@@ -566,7 +566,7 @@ export class Bot extends Context.Service<
       /** Waits for a check-in's turn. Its text is a note for the log, so nothing is posted here. */
       const endCheckIn = (place: string) =>
         agent.finish(place).pipe(
-          Effect.flatMap((note) => checkIns.end("quiet", note)),
+          Effect.flatMap(({ text }) => checkIns.end("quiet", text)),
           Effect.catchCause(failCheckIn),
         );
 

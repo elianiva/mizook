@@ -77,7 +77,7 @@ test("the buttons of an approval card fit Telegram's 64 bytes and name their age
     Layer.succeed(Amp, {} as never),
     Layer.succeed(Agent, {
       begin: () => Effect.succeed("started"),
-      finish: () => Effect.succeed(""),
+      finish: () => Effect.succeed({ text: "", post: false }),
     } as never),
     Layer.succeed(Commands, {} as never),
     Layer.succeed(Executor, {} as never),

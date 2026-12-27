@@ -20,6 +20,7 @@ import { describeFollowUp, FollowUps } from "./follow-ups.ts";
 import { formatDate } from "./format.ts";
 import { Handlers, isFailureText } from "./handlers.ts";
 import {
+  AUTOMATION_MESSAGE_PREFIX,
   describeProfile,
   EMPTY_PROFILE,
   GlobalSkills,
@@ -48,6 +49,24 @@ interface Incoming {
 
 const textOf = (message: AssistantMessage | ToolResultMessage): string =>
   message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+
+/** Whether only automations wrote to a turn. A user's message that joins one makes it theirs. */
+const onlyAutomationsWrote = (entries: ReadonlyArray<EntryRecord>): boolean => {
+  const received = entries.flatMap((entry) => {
+    const message = entry.model?.[0];
+    if (entry.kind !== "pi.user" || message?.role !== "user") return [];
+    const { content } = message;
+    return typeof content === "string"
+      ? [content]
+      : [content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")];
+  });
+  return (
+    received.length > 0 && received.every((text) => text.startsWith(AUTOMATION_MESSAGE_PREFIX))
+  );
+};
+
+/** Whether an automation's text says why it stayed quiet. Any other text is an alert to deliver. */
+const isSilentNote = (text: string): boolean => /^silent(?: per rule)?:/i.test(text.trim());
 
 const taggedWithPlace = (incoming: Incoming): string =>
   incoming.where === undefined ? incoming.text : `[in ${incoming.where}] ${incoming.text}`;
@@ -124,10 +143,13 @@ export class Agent extends Context.Service<
   {
     begin(incoming: Incoming): Effect.Effect<"started" | "folded", AgentError>;
     /**
-     * Waits for the turn and gives the text to post, if any. A check-in's text is its note on why
-     * it wrote or not, never a post, and a check-in that breaks off fails.
+     * Waits for the turn and gives its closing text, if any, and whether to post it. The closing
+     * text of a check-in is a note on why it wrote or not, never a post, and so is an automation's
+     * when it starts with "Silent:". A check-in that breaks off fails.
      */
-    finish(chatId: string): Effect.Effect<string, AgentError>;
+    finish(
+      chatId: string,
+    ): Effect.Effect<{ readonly text: string; readonly post: boolean }, AgentError>;
     stop(chatId: string): Effect.Effect<boolean, AgentError>;
     ask(question: string): Effect.Effect<string, AgentError>;
     /** A short name for a web thread, from its opening exchange. */
@@ -269,6 +291,7 @@ export class Agent extends Context.Service<
       ) {
         // The user never saw what a check-in read, so memory keeps only what it told them.
         const unattended = isCheckInPlace(place);
+        const hidesSilentNotes = !isWebPlace(place) && onlyAutomationsWrote(entries);
         const told = unattended && (yield* outbox.take(place)) > 0;
         const said = (text: string) =>
           unattended && !told
@@ -284,7 +307,9 @@ export class Agent extends Context.Service<
             const flush = Effect.suspend(() => {
               const text = reply.trim();
               reply = "";
-              return text === "" ? Effect.void : said(text);
+              return text === "" || (hidesSilentNotes && isSilentNote(text))
+                ? Effect.void
+                : said(text);
             });
             for (const block of message.content) {
               if (block.type === "text") reply += unattended ? "" : block.text;
@@ -505,7 +530,10 @@ export class Agent extends Context.Service<
             cause: last?.reason ?? "no answer",
           });
         const sentToUser = (yield* outbox.take(chatId)) > 0;
-        return sentToUser || live !== undefined ? "" : fallbackReply;
+        if (sentToUser || live !== undefined) return { text: "", post: false };
+        const isNote =
+          isCheckInPlace(chatId) || (isSilentNote(fallbackReply) && onlyAutomationsWrote(entries));
+        return { text: fallbackReply, post: !isNote };
       });
 
       const stop = Effect.fn("Agent.stop")(function* (chatId: string) {

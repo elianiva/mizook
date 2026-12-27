@@ -165,6 +165,9 @@ export const isCheckInPlace = (place: string): boolean => place.startsWith(CHECK
 export const postingPlace = (place: string): string =>
   isCheckInPlace(place) ? place.slice(CHECK_IN_PREFIX.length) : place;
 
+/** How a message from an automation starts. A user's message starts with where they said it. */
+export const AUTOMATION_MESSAGE_PREFIX = "[automation #";
+
 const TELEGRAM_PLACE = /^telegram:(-?\d+)(?::(\d+))?$/;
 
 /** Whether text names a place by its id, rather than by a label such as "group". */

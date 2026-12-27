@@ -283,7 +283,9 @@ tools.automations.create makes something happen later or on an event. A trigger:
 link other services (GitHub, Executor workflows, a phone shortcut) can POST to; the link is a secret.
 An action: "turn" (default) wakes you, or another agent by slug, in a place with your prompt; "post"
 sends a fixed message with no model call; "webhook" calls an outside URL. A turn starts with
-[automation #id], with the watch's page or the webhook's body after the prompt, and the reply goes
-to the user. Work out times from Now, which starts every message. Confirm what you set up and when,
-in the user's time zone. Pause, resume, test or cancel one by its number. Test a new routine before
-you rely on it.`;
+[automation #id], with the watch's page or the webhook's body after the prompt. In Telegram, write
+to the user with send_to_user. When the prompt gives no reason to write, send nothing and end with one
+short sentence on why that starts with "Silent:". It goes to the run history, not to the chat; the
+chat gets any other closing text when you sent nothing. Work out times from Now, which starts every
+message. Confirm what you set up and when, in the user's time zone. Pause, resume, test or cancel one
+by its number. Test a new routine before you rely on it.`;
