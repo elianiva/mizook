@@ -143,12 +143,13 @@ export class Bot extends Context.Service<
 
       const connectAdapters = () => chat.initialize();
 
-      const post = (threadId: string, text: string) =>
+      const post = (threadId: string, text: string, format: "markdown" | "plain" = "markdown") =>
         Effect.tryPromise({
           try: async () => {
             await connectAdapters();
             const thread = chat.thread(threadId);
-            for (const part of chunk(text)) await thread.post({ markdown: part });
+            for (const part of chunk(text))
+              await thread.post(format === "plain" ? { raw: part } : { markdown: part });
           },
           catch: (cause) => new TelegramError({ operation: "post", cause }),
         });
@@ -382,7 +383,8 @@ export class Bot extends Context.Service<
         }
         const commandReplyWithoutModel = yield* commands.run(thread.id, joined);
         if (commandReplyWithoutModel !== undefined) {
-          yield* post(thread.id, commandReplyWithoutModel);
+          // As Markdown, a line that starts with "#1" would turn into a heading.
+          yield* post(thread.id, commandReplyWithoutModel, "plain");
           return;
         }
         yield* converse(thread.id, joined, message.id);
@@ -666,7 +668,7 @@ export class Bot extends Context.Service<
               name === "start"
                 ? GREETING(self.name)
                 : yield* commands.run(threadId, `/${name} ${event.text}`.trim());
-            yield* post(threadId, reply ?? "That is not a command. Try /help.");
+            yield* post(threadId, reply ?? "That is not a command. Try /help.", "plain");
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logError("command failed", cause).pipe(

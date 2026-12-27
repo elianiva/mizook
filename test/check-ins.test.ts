@@ -73,6 +73,7 @@ const streamed = (reply: Reply) => {
 const startAgent = async (at: string, tokens: Partial<Env> = {}) => {
   vi.useFakeTimers({ toFake: ["Date"], now: jakarta(at) });
   const posted: Array<{ chat: string; text: string }> = [];
+  const plainTexts: string[] = [];
   const executorCalls: Array<{ name: string; arguments: Record<string, unknown> }> = [];
   const world = {
     model: (() => ({ text: "" })) as Model,
@@ -95,6 +96,8 @@ const startAgent = async (at: string, tokens: Partial<Env> = {}) => {
         text?: string;
         rich_message?: { markdown: string };
       };
+      if (body.rich_message === undefined && !("parse_mode" in body))
+        plainTexts.push(body.text ?? "");
       posted.push({
         chat: String(body.chat_id),
         text: body.rich_message?.markdown ?? body.text ?? "",
@@ -178,6 +181,7 @@ const startAgent = async (at: string, tokens: Partial<Env> = {}) => {
   let updates = 0;
   return {
     posted,
+    plainTexts,
     executorCalls,
     world,
     asked,
@@ -618,4 +622,13 @@ test("a GitHub path cannot send the token to another host", async () => {
     );
   expect(answers).toEqual(Array(4).fill(expect.stringContaining("give a path on")));
   expect(t.asked).toEqual([]);
+});
+
+test("a command's reply reaches Telegram as plain text, with its lines and # numbers intact", async () => {
+  const t = await startAgent("2026-12-26T10:00:00");
+  await t.command("/proactive here");
+  await t.addFollowUp("Ask about the parcel.", "2026-12-26T15:00:00");
+  await t.say("/proactive");
+  expect(t.plainTexts).toHaveLength(1);
+  expect(t.plainTexts[0]).toMatch(/\nFollow-ups:\n#1 after .*Ask about the parcel\.$/);
 });
